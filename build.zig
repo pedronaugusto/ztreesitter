@@ -300,6 +300,9 @@ pub fn dev(b: *std.Build, tools: type) void {
             .optimize = optimize,
         },
     });
+    // The package as a consumer that names no grammar builds it, with fetching off: aegis, its one
+    // eager dependency, given; no lazy grammar asked for.
+    tools.preflight.addConsumerCheck(b, p, .{ .package = "ztreesitter", .program = p.path("ci/consumer.zig"), .packages = &.{p.dependency("aegis", .{ .target = target, .optimize = optimize })} });
 }
 
 /// The benchmark's imports: the module and the representative grammars.

@@ -47,6 +47,10 @@ while (try captures.next()) |event| {
 
 ## Install
 
+Requires Zig 0.17. ztreesitter depends on
+[aegis](https://github.com/pedronaugusto/aegis), which the fetch brings with it, and on
+each grammar it catalogues as a lazy dependency, fetched only when a program names it.
+
 ```sh
 zig fetch --save git+https://github.com/pedronaugusto/ztreesitter
 ```

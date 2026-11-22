@@ -10,7 +10,6 @@
     "aarch64-macos",
     "x86_64-freebsd"
   ],
-  "compile_once": true,
   "hardened": true,
   "jobs": [
     {
