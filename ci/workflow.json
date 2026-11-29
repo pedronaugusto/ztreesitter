@@ -19,17 +19,15 @@
         "-Dsanitize_c=true"
       ],
       "tiers": [
-        "ci",
-        "release"
+        "ci"
       ],
-      "setup": false,
-      "timeout": 30
+      "setup": false
     },
     {
       "name": "vendor",
       "step": "check-vendor",
       "tiers": [
-        "release"
+        "nightly"
       ],
       "setup": false,
       "timeout": 15
@@ -43,8 +41,7 @@
       "tiers": [
         "release"
       ],
-      "setup": false,
-      "timeout": 180
+      "setup": false
     }
   ]
 }

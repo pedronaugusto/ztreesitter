@@ -292,7 +292,6 @@ pub fn dev(b: *std.Build, tools: type) void {
 
     tools.preflight.addCi(b, p, .{
         .tests = test_step,
-        .portable_tests = true,
         .bench = .{
             .programs = &.{.{ .name = "throughput", .source = "bench/throughput.zig" }},
             .imports = tools.preflight.Bench.importsFrom(benchImports),
