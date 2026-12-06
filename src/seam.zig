@@ -25,7 +25,7 @@ pub fn as(comptime P: type, ptr: anytype) P {
 extern fn ztreesitter_strncmp(a: [*]const u8, b: [*]const u8, n: usize) c_int;
 
 test "the runtime's strncmp reads no byte past its bound, where the next page is guarded" {
-    if (builtin.os.tag == .windows or builtin.os.tag == .wasi) return error.SkipZigTest;
+    if (builtin.target.os.tag == .windows or builtin.target.os.tag == .wasi) return error.SkipZigTest;
     const page = std.heap.pageSize();
     const pages = try std.posix.mmap(null, 2 * page, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0);
     defer std.posix.munmap(pages);

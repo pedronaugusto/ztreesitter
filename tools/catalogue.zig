@@ -860,7 +860,7 @@ fn outsideNames(ctx: *github.Context, key: []const u8, symbol: []const u8, inclu
         defer ctx.gpa.free(bytes);
         var names = try symbol_index.symbolIndex(ctx.gpa, bytes);
         defer names.deinit(ctx.gpa);
-        const prefix = if (builtin.os.tag.isDarwin()) "_" else "";
+        const prefix = if (builtin.target.os.tag.isDarwin()) "_" else "";
         var outside: std.ArrayList([]const u8) = .empty;
         var it = names.keyIterator();
         while (it.next()) |n| {

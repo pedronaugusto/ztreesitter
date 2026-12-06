@@ -286,7 +286,7 @@ fn readUtf8(gpa: std.mem.Allocator, input: types.Input, r: Range, out: *std.Arra
     const raw = try gpa.alloc(u8, r.end_byte - r.start_byte);
     defer gpa.free(raw);
     const bytes = input.copy(r.start_byte, r.end_byte, raw);
-    const endian: std.builtin.Endian = switch (input.encoding()) {
+    const endian: std.lang.Endian = switch (input.encoding()) {
         .utf8 => return out.appendSlice(gpa, bytes),
         .utf16le => .little,
         .utf16be => .big,

@@ -330,11 +330,11 @@ const grammar_flags = [_][]const u8{"-std=c11"};
 pub const GrammarOptions = struct {
     /// Default to the target and optimize mode of ztreesitter's module.
     target: ?std.Build.ResolvedTarget = null,
-    optimize: ?std.builtin.OptimizeMode = null,
+    optimize: ?std.lang.Optimize = null,
     /// `.dynamic` builds one shared library per grammar and installs it; the
     /// module then carries each grammar's queries and symbol name but links
     /// no language, and the program loads each with `Language.load`.
-    linkage: std.builtin.LinkMode = .static,
+    linkage: std.lang.LinkMode = .static,
 };
 
 /// Compile the named grammars and return a module listing them, or null on
