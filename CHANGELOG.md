@@ -26,3 +26,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Name a mirror's generator in its ref: a grammar whose parser this repository generates is mirrored under `<commit>-tree-sitter-<version>`, and the tool refuses one whose ref does not name its generator.
 - Put a Zig allocator behind the runtime with `setAllocator`.
 - Hold ztreesitter's development to the family's policy (`"policy": "family"` in `ci/preflight.json`), beside the hardened profile `ci/workflow.json` declares, and check the package as a consumer that names no grammar builds it (`zig build check-consumer`, `ci/consumer.zig`): fetching off, aegis given, no lazy grammar asked for.
+
+### Changed
+
+- Requires Zig 0.17.1 (`minimum_zig_version`), the family's Zig.
