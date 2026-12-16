@@ -93,7 +93,7 @@ fn mul(a: usize, b: usize) Error!usize {
 
 const Reader = struct {
     bytes: []const u8,
-    endian: std.builtin.Endian,
+    endian: std.lang.Endian,
 
     fn take(r: *Reader, n: usize) Error![]const u8 {
         if (n > r.bytes.len) return error.BadSymbolIndex;

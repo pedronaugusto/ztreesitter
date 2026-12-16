@@ -114,11 +114,11 @@ fn applyPatch(ctx: *github.Context, upstream: []const u8, patch: []const u8) !Pa
     const root = try ctx.temporary();
     for (paths.items) |rel| {
         const to = ctx.path(&.{ root, rel });
-        try Io.Dir.cwd().createDirPath(ctx.io, std.fs.path.dirname(to).?);
+        try Io.Dir.cwd().createDirPath(ctx.io, std.Io.Dir.path.dirname(to).?);
         try Io.Dir.copyFile(Io.Dir.cwd(), ctx.path(&.{ upstream, rel }), Io.Dir.cwd(), to, ctx.io, .{});
     }
     var env = try ctx.environ.clone(ctx.arena);
-    try env.put("GIT_CEILING_DIRECTORIES", std.fs.path.dirname(root).?);
+    try env.put("GIT_CEILING_DIRECTORIES", std.Io.Dir.path.dirname(root).?);
     const absolute = try Io.Dir.cwd().realPathFileAlloc(ctx.io, patch, ctx.arena);
     _ = try github.runChecked(ctx, &.{ "git", "apply", absolute }, .{ .cwd = root, .environ = &env });
     return .{ .root = root, .paths = paths.items };
@@ -239,7 +239,7 @@ fn check(ctx: *github.Context, m: *Mirror) !void {
     defer walker.deinit();
     while (try walker.next(ctx.io)) |entry| {
         const rel = try ctx.arena.dupe(u8, entry.path);
-        if (std.fs.path.sep != '/') std.mem.replaceScalar(u8, rel, std.fs.path.sep, '/');
+        if (std.Io.Dir.path.sep != '/') std.mem.replaceScalar(u8, rel, std.Io.Dir.path.sep, '/');
         switch (entry.kind) {
             .directory => continue,
             .file => {},

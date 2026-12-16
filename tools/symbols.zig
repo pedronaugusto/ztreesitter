@@ -41,7 +41,7 @@ pub fn main(init: std.process.Init) !u8 {
         const symbol, const path = pair[0..2].*;
         const bytes = try aegis.own.readFile(init.io, Io.Dir.cwd(), path, init.gpa, .fromRaw(max_archive_bytes));
         defer init.gpa.free(bytes);
-        const library = std.fs.path.basename(path);
+        const library = std.Io.Dir.path.basename(path);
         var names = try archive.symbolIndex(init.gpa, bytes);
         defer names.deinit(init.gpa);
         var it = names.keyIterator();

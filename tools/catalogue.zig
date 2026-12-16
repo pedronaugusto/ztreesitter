@@ -76,7 +76,7 @@ pub fn main(init: std.process.Init) !u8 {
         } else if (std.mem.eql(u8, flag, "--tree-sitter")) {
             // Absolute, since it runs in each grammar's directory; a bare
             // name is looked up in PATH.
-            options.tree_sitter = if (std.mem.findScalar(u8, args[i], std.fs.path.sep) == null) args[i] else try Io.Dir.cwd().realPathFileAlloc(init.io, args[i], arena);
+            options.tree_sitter = if (std.mem.findScalar(u8, args[i], std.Io.Dir.path.sep) == null) args[i] else try Io.Dir.cwd().realPathFileAlloc(init.io, args[i], arena);
         } else if (std.mem.eql(u8, flag, "--only")) {
             options.only = args[i];
         } else return usage();
@@ -610,7 +610,7 @@ fn copyTree(ctx: *github.Context, from: []const u8, to: []const u8) !void {
     defer dst.close(ctx.io);
     var walker = try src.walk(ctx.gpa);
     defer walker.deinit();
-    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     while (try walker.next(ctx.io)) |entry| switch (entry.kind) {
         .directory => try dst.createDirPath(ctx.io, entry.path),
         .sym_link => {
@@ -869,7 +869,7 @@ fn outsideNames(ctx: *github.Context, key: []const u8, symbol: []const u8, inclu
         }
         std.mem.sort([]const u8, outside.items, {}, github.lessThan);
         const joined = try std.mem.join(ctx.arena, "\n", outside.items);
-        try Io.Dir.cwd().createDirPath(ctx.io, std.fs.path.dirname(cached).?);
+        try Io.Dir.cwd().createDirPath(ctx.io, std.Io.Dir.path.dirname(cached).?);
         try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = cached, .data = joined });
         break :blk joined;
     };
@@ -941,7 +941,7 @@ fn includeClosure(ctx: *github.Context, files: *Set, repo: []const u8, src: []co
         var walker = try dir.walk(ctx.gpa);
         defer walker.deinit();
         while (try walker.next(ctx.io)) |entry| {
-            const ext = std.fs.path.extension(entry.basename);
+            const ext = std.Io.Dir.path.extension(entry.basename);
             if (!std.mem.eql(u8, ext, ".c") and !std.mem.eql(u8, ext, ".h") and !std.mem.eql(u8, ext, ".cc")) continue;
             const full = ctx.path(&.{ real_src, entry.path });
             if (!github.isFile(ctx.io, full)) continue;
@@ -953,17 +953,17 @@ fn includeClosure(ctx: *github.Context, files: *Set, repo: []const u8, src: []co
         const text = try github.readFile(ctx, ctx.gpa, path);
         defer ctx.gpa.free(text);
         for (try includes(ctx, text)) |name| {
-            const joined = ctx.path(&.{ std.fs.path.dirname(path).?, name });
+            const joined = ctx.path(&.{ std.Io.Dir.path.dirname(path).?, name });
             // An include the repository does not hold is a system header, or one a build generates.
             const target = Io.Dir.cwd().realPathFileAlloc(ctx.io, joined, ctx.arena) catch |err| switch (err) {
                 error.FileNotFound, error.NotDir => continue,
                 else => |e| return e,
             };
-            if (!std.mem.startsWith(u8, target, real_repo) or target.len <= real_repo.len or target[real_repo.len] != std.fs.path.sep) continue;
+            if (!std.mem.startsWith(u8, target, real_repo) or target.len <= real_repo.len or target[real_repo.len] != std.Io.Dir.path.sep) continue;
             if (!github.isFile(ctx.io, target) or seen.contains(target)) continue;
             try seen.put(ctx.arena, target, {});
             try todo.append(ctx.arena, target);
-            const under_src = std.mem.startsWith(u8, target, real_src) and target.len > real_src.len and target[real_src.len] == std.fs.path.sep;
+            const under_src = std.mem.startsWith(u8, target, real_src) and target.len > real_src.len and target[real_src.len] == std.Io.Dir.path.sep;
             if (!under_src) try files.put(ctx.arena, relative(real_repo, target), {});
         }
     }
@@ -1064,7 +1064,7 @@ fn mirror(ctx: *github.Context, group: *Group) !void {
     const files = try mirrorFiles(ctx, first.repo, locations.items);
     for (files) |f| {
         const dest = ctx.path(&.{ out, f });
-        try Io.Dir.cwd().createDirPath(ctx.io, std.fs.path.dirname(dest).?);
+        try Io.Dir.cwd().createDirPath(ctx.io, std.Io.Dir.path.dirname(dest).?);
         try Io.Dir.copyFile(Io.Dir.cwd(), ctx.path(&.{ first.repo, f }), Io.Dir.cwd(), dest, ctx.io, .{});
     }
 
@@ -1147,7 +1147,7 @@ fn exportCommit(ctx: *github.Context, root: []const u8, sha: []const u8) ![]cons
         var input: Io.Reader = .fixed(archive.stdout);
         try std.tar.extract(ctx.io, dir, &input, .{});
     }
-    try Io.Dir.cwd().createDirPath(ctx.io, std.fs.path.dirname(dest).?);
+    try Io.Dir.cwd().createDirPath(ctx.io, std.Io.Dir.path.dirname(dest).?);
     try Io.Dir.rename(Io.Dir.cwd(), tmp, Io.Dir.cwd(), dest, ctx.io);
     return dest;
 }

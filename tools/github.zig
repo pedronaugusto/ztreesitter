@@ -27,7 +27,7 @@ pub const Context = struct {
         // Absolute, so commands run in another directory find it.
         const cache = try Io.Dir.cwd().realPathFileAlloc(io, cache_arg, arena);
         // Temporary trees of an interrupted run.
-        const tmp = try std.fs.path.join(arena, &.{ cache, "tmp" });
+        const tmp = try std.Io.Dir.path.join(arena, &.{ cache, "tmp" });
         try Io.Dir.cwd().deleteTree(io, tmp);
         try Io.Dir.cwd().createDirPath(io, tmp);
         return .{
@@ -46,7 +46,7 @@ pub const Context = struct {
     }
 
     pub fn path(ctx: *Context, parts: []const []const u8) []const u8 {
-        return std.fs.path.join(ctx.arena, parts) catch @panic("OOM");
+        return std.Io.Dir.path.join(ctx.arena, parts) catch @panic("OOM");
     }
 
     /// A new, empty directory under the cache, for the caller to delete.
@@ -132,7 +132,7 @@ pub fn download(ctx: *Context, url: []const u8, commit: []const u8) ![]const u8 
         // GitHub's archives hold one directory, `<name>-<commit>/`.
         try std.tar.extract(ctx.io, dir, &gzip.reader, .{ .strip_components = 1 });
     }
-    try Io.Dir.cwd().createDirPath(ctx.io, std.fs.path.dirname(dest).?);
+    try Io.Dir.cwd().createDirPath(ctx.io, std.Io.Dir.path.dirname(dest).?);
     try Io.Dir.rename(Io.Dir.cwd(), tmp, Io.Dir.cwd(), dest, ctx.io);
     return dest;
 }
@@ -287,7 +287,7 @@ pub fn regularFiles(ctx: *Context, root: []const u8) ![]const []const u8 {
     while (try walker.next(ctx.io)) |entry| {
         if (entry.kind != .file) continue;
         const rel = try ctx.arena.dupe(u8, entry.path);
-        if (std.fs.path.sep != '/') std.mem.replaceScalar(u8, rel, std.fs.path.sep, '/');
+        if (std.Io.Dir.path.sep != '/') std.mem.replaceScalar(u8, rel, std.Io.Dir.path.sep, '/');
         try out.append(ctx.arena, rel);
     }
     std.mem.sort([]const u8, out.items, {}, lessThan);
