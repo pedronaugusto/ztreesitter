@@ -2,6 +2,7 @@
 //! generates around it.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const c = @import("c.zig");
 const seam = @import("seam.zig");
 
@@ -13,6 +14,13 @@ pub const Language = struct {
     ptr: *const c.Language,
     library: ?std.DynLib = null,
 
+    /// The target loads a grammar built as a shared library (`load`): one
+    /// `std.DynLib` opens libraries on.
+    pub const loadable = switch (builtin.target.os.tag) {
+        .linux, .freebsd, .netbsd, .openbsd, .dragonfly, .illumos => true,
+        else => builtin.target.os.tag.isDarwin(),
+    };
+
     pub fn fromC(ptr: *const c.Language) Language {
         return .{ .ptr = ptr };
     }
@@ -21,7 +29,11 @@ pub const Language = struct {
 
     /// Open a grammar built as a shared library (`addGrammars` with
     /// `.linkage = .dynamic`) and find `symbol`, e.g. `tree_sitter_zig`.
-    pub fn load(path: []const u8, symbol: [:0]const u8) LoadError!Language {
+    /// On a target `std.DynLib` cannot load from (`loadable` false: Windows,
+    /// among others) naming it is a compile error.
+    pub const load = if (loadable) loadImpl else @compileError("Language.load: std.DynLib loads no shared library on this target");
+
+    fn loadImpl(path: []const u8, symbol: [:0]const u8) LoadError!Language {
         var lib = try std.DynLib.open(path);
         errdefer lib.close();
         const f = lib.lookup(*const fn () callconv(.c) *const c.Language, symbol) orelse return error.SymbolNotFound;
@@ -31,7 +43,9 @@ pub const Language = struct {
     /// Close a loaded language's library. Every tree, query and parser using
     /// it must be gone first. Nothing for a linked language.
     pub fn unload(language: *Language) void {
-        if (language.library) |*lib| lib.close();
+        if (comptime loadable) {
+            if (language.library) |*lib| lib.close();
+        }
         language.library = null;
     }
 

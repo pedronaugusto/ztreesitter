@@ -86,7 +86,9 @@ application takes it from there rather than pinning a second copy.
 `.linkage = .dynamic` builds each grammar as a shared library instead; the
 module then carries queries only, and `ts.Language.load(path, symbol)` opens a
 language at run time. That is how a program with hundreds of grammars stays
-small.
+small. `load` is there where Zig's `std.DynLib` opens libraries
+(`ts.Language.loadable`: Linux, Apple's systems, the BSDs and illumos, not
+Windows); elsewhere naming it is a compile error.
 
 A statically linked grammar defines only names in its own namespace: its
 language function and names beginning with it. Some grammars' C defines
