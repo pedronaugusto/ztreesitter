@@ -301,20 +301,22 @@ pub fn dev(b: *std.Build, tools: type) void {
     regenerate.addPassthruArgs();
     b.step("catalogue", "Regenerate the grammar catalogue: -- --nvim-treesitter COMMIT --helix COMMIT [--tree-sitter PATH] [--only a,b]").dependOn(&regenerate.step);
 
-    // The catalogue tool's own tests, on the host, with the others.
+    // The catalogue tool's own tests, with the others and for the same target: the
+    // tool runs on the host, but every target's compile checks hold its code to that
+    // target's std, Windows's included.
     const catalogue_tests = b.addTest(.{
         .name = "catalogue-tests",
         .filters = filters,
         .root_module = b.createModule(.{
             .root_source_file = p.path("tools/catalogue.zig"),
-            .target = b.graph.host,
+            .target = target,
             .optimize = optimize,
             // aegis in the tests' own target and mode: the hardened run's quarantine is shakedown
             // declared with them, and its aegis is then this one module, never a second copy.
             .imports = &.{
-                .{ .name = "aegis", .module = b.dependency("aegis", .{ .target = b.graph.host, .optimize = optimize }).module("aegis") },
-                .{ .name = "shakedown", .module = b.dependency("shakedown", .{ .target = b.graph.host, .optimize = optimize }).module("shakedown") },
-                .{ .name = "hold", .module = b.dependency("hold", .{ .target = b.graph.host, .optimize = optimize }).module("hold") },
+                .{ .name = "aegis", .module = b.dependency("aegis", .{ .target = target, .optimize = optimize }).module("aegis") },
+                .{ .name = "shakedown", .module = b.dependency("shakedown", .{ .target = target, .optimize = optimize }).module("shakedown") },
+                .{ .name = "hold", .module = b.dependency("hold", .{ .target = target, .optimize = optimize }).module("hold") },
             },
         }),
     });
