@@ -4,6 +4,7 @@
 //! file re-exports it, so none of it is API.
 
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const builtin = @import("builtin");
 
 /// A pointer the runtime returns and the length it returns with it, as one slice; a
@@ -34,16 +35,16 @@ test "the runtime's strncmp reads no byte past its bound, where the next page is
     const guard = try std.posix.mmap(@alignCast(pages[page..].ptr), page, .{}, .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .FIXED = true }, -1, 0);
     const guarded = guard.ptr;
     // n = 0 reads nothing, though the first byte of each is guarded.
-    try std.testing.expectEqual(0, ztreesitter_strncmp(guarded, guarded, 0));
-    try std.testing.expectEqual(0, ztreesitter_strncmp("pair", guarded, 0));
+    try expect.equal(0, ztreesitter_strncmp(guarded, guarded, 0));
+    try expect.equal(0, ztreesitter_strncmp("pair", guarded, 0));
     // A name that ends where the page ends, with no NUL after it, as a query's source
     // hands one over: compared to its length, and no further.
     const name = "pair";
     const end = pages[page - name.len .. page];
     @memcpy(end, name);
-    try std.testing.expectEqual(0, ztreesitter_strncmp("pair", end.ptr, name.len));
+    try expect.equal(0, ztreesitter_strncmp("pair", end.ptr, name.len));
     try std.testing.expect(ztreesitter_strncmp("pais", end.ptr, name.len) > 0);
     try std.testing.expect(ztreesitter_strncmp("paip", end.ptr, name.len) < 0);
     // NUL still ends a string before the bound.
-    try std.testing.expectEqual(0, ztreesitter_strncmp("ab\x00x", "ab\x00y", 4));
+    try expect.equal(0, ztreesitter_strncmp("ab\x00x", "ab\x00y", 4));
 }

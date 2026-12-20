@@ -122,6 +122,9 @@ pub fn dev(b: *std.Build, tools: type) void {
     const built = buildGrammars(b, p, module, names.items, .{});
     const grammars_module = if (built) |g| g.module else emptyGrammars(b, module, target, optimize);
 
+    // Every test asserts through shakedown.expect.
+    const shakedown = b.dependency("shakedown", .{ .target = target, .optimize = optimize }).module("shakedown");
+
     //=====================================================================
     // Tests. `unit` holds the tests beside the code; `tests` the ones that
     // need grammars, run against the module a consumer gets.
@@ -134,13 +137,15 @@ pub fn dev(b: *std.Build, tools: type) void {
             .root_source_file = p.path("src/ztreesitter.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "ztreesitter_options", .module = optionsModule(b, sanitize_c, target, optimize) }},
+            .imports = &.{
+                .{ .name = "ztreesitter_options", .module = optionsModule(b, sanitize_c, target, optimize) },
+                .{ .name = "shakedown", .module = shakedown },
+            },
         }),
     });
     unit.root_module.linkLibrary(runtime);
     // The pattern languages' fuzz targets, shakedown properties, beside the
     // code they reach.
-    const shakedown = b.dependency("shakedown", .{ .target = target, .optimize = optimize }).module("shakedown");
     const fuzz = b.addTest(.{
         .name = "ztreesitter-fuzz",
         .filters = filters,
@@ -284,7 +289,10 @@ pub fn dev(b: *std.Build, tools: type) void {
             .optimize = optimize,
             // aegis in the tests' own target and mode: the hardened run's quarantine is shakedown
             // declared with them, and its aegis is then this one module, never a second copy.
-            .imports = &.{.{ .name = "aegis", .module = b.dependency("aegis", .{ .target = b.graph.host, .optimize = optimize }).module("aegis") }},
+            .imports = &.{
+                .{ .name = "aegis", .module = b.dependency("aegis", .{ .target = b.graph.host, .optimize = optimize }).module("aegis") },
+                .{ .name = "shakedown", .module = b.dependency("shakedown", .{ .target = b.graph.host, .optimize = optimize }).module("shakedown") },
+            },
         }),
     });
     test_step.dependOn(&b.addRunArtifact(catalogue_tests).step);

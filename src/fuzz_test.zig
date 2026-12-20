@@ -7,6 +7,7 @@ const shakedown = @import("shakedown");
 const regex = @import("regex.zig");
 const lua = @import("lua_pattern.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 /// `len` at most `max` bytes, each from `alphabet`.
 fn drawn(case: *shakedown.Case, alphabet: []const u8, max: usize) ![]u8 {
@@ -48,7 +49,7 @@ fn regexAnswersOnce(_: void, case: *shakedown.Case) !void {
         m.feed(subject[at..][0..n]);
         at += n;
     }
-    try testing.expectEqual(whole, m.finish());
+    try expect.equal(whole, m.finish());
 }
 
 test "fuzz: a regular expression in either dialect compiles or is refused, and answers the same in pieces" {
@@ -62,7 +63,7 @@ fn luaValidatedMatches(_: void, case: *shakedown.Case) !void {
     const subject = try drawn(case, subject_alphabet, 64);
     case.note("/{s}/ on \"{s}\"", .{ pattern, subject });
     const compiled = lua.Pattern.init(pattern) catch return;
-    _ = lua.findAt(case.io(), subject, compiled) catch |err| switch (err) {
+    _ = lua.findAt(std.testing.io, subject, compiled) catch |err| switch (err) {
         error.TooManySteps => {},
         error.Canceled => |e| return e,
     };

@@ -2,6 +2,7 @@
 //! grammar test skips when its grammar was not selected (`-Dgrammars`).
 
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const ts = @import("ztreesitter");
 const grammars = @import("grammars");
 const catalogue = @import("ztreesitter.catalogue");
@@ -70,7 +71,7 @@ test "every selected grammar loads, parses its sample and compiles its queries" 
             }
         }
     }
-    try std.testing.expectEqual(@as(usize, 0), failures);
+    try expect.equal(@as(usize, 0), failures);
 }
 
 test "every selected grammar is in the catalogue under its own name" {
@@ -205,15 +206,15 @@ test "a parse past its deadline pauses, then resumes to the same tree" {
     for (0..2000) |i| try text.print(gpa, "int f{d}(int a) {{ return a * {d}; }}\n", .{ i, i });
 
     const past = std.Io.Clock.Timestamp.now(io, .awake);
-    try std.testing.expectError(error.Paused, parser.parse(io, .{ .slice = text.items }, null, .{ .deadline = past }));
+    try expect.failure(error.Paused, parser.parse(io, .{ .slice = text.items }, null, .{ .deadline = past }));
     var resumed = try parser.parse(io, .{ .slice = text.items }, null, .{});
     defer resumed.deinit();
     parser.reset();
     var fresh = try parser.parse(io, .{ .slice = text.items }, null, .{});
     defer fresh.deinit();
     try std.testing.expect(!resumed.rootNode().hasError());
-    try std.testing.expectEqual(fresh.rootNode().endByte(), resumed.rootNode().endByte());
-    try std.testing.expectEqual(fresh.rootNode().descendantCount(), resumed.rootNode().descendantCount());
+    try expect.equal(fresh.rootNode().endByte(), resumed.rootNode().endByte());
+    try expect.equal(fresh.rootNode().descendantCount(), resumed.rootNode().descendantCount());
 }
 
 test "a canceled parse stops with error.Canceled" {
@@ -236,7 +237,7 @@ test "a canceled parse stops with error.Canceled" {
         var tree = finished;
         tree.deinit();
         return error.TestUnexpectedResult;
-    } else |err| try std.testing.expectEqual(error.Canceled, err);
+    } else |err| try expect.equal(error.Canceled, err);
 
     // The parser is usable again once reset.
     parser.reset();
@@ -277,7 +278,7 @@ test "injections: HTML's script and style parsed over included ranges" {
         try std.testing.expect(!root.hasError());
         // Positions are absolute: the injected tree starts where the
         // content node does.
-        try std.testing.expectEqual(node.startByte(), root.startByte());
+        try expect.equal(node.startByte(), root.startByte());
         if (target == js) found_js = true else found_css = true;
         try parser.setIncludedRanges(&.{});
     }
@@ -335,7 +336,7 @@ test "injections: Markdown fences name their language, nested twice" {
             }
         }
     }
-    try std.testing.expectEqual(@as(usize, 2), zig_blocks);
+    try expect.equal(@as(usize, 2), zig_blocks);
 }
 
 test "predicates filter matches: Neovim's dialect on the zig highlights" {
@@ -360,7 +361,7 @@ test "predicates filter matches: Neovim's dialect on the zig highlights" {
         // The grammar has zero-width identifiers in places; count words.
         if (e.node().text(text).len != 0) counts[e.capture().index] += 1;
     }
-    try std.testing.expectEqual([_]usize{ 1, 1, 1, 2 }, counts);
+    try expect.equal([_]usize{ 1, 1, 1, 2 }, counts);
 }
 
 /// A reader over `text` in seven-byte chunks, in `encoding`.
@@ -411,13 +412,13 @@ test "eq? compares whole texts from a reader, past the predicate scratch" {
     differ[differ.len - 3] = 'b';
 
     const captures = "((pair key: (string) @k value: (string) @v) (#eq? @k @v))";
-    try std.testing.expectEqual(1, try countMatches(g, same, .utf8, captures));
-    try std.testing.expectEqual(0, try countMatches(g, differ, .utf8, captures));
+    try expect.equal(1, try countMatches(g, same, .utf8, captures));
+    try expect.equal(0, try countMatches(g, differ, .utf8, captures));
 
     const literal = try gpa.print("((pair value: (string) @v) (#eq? @v \"\\\"{s}\\\"\"))", .{body});
     defer gpa.free(literal);
-    try std.testing.expectEqual(1, try countMatches(g, same, .utf8, literal));
-    try std.testing.expectEqual(0, try countMatches(g, differ, .utf8, literal));
+    try expect.equal(1, try countMatches(g, same, .utf8, literal));
+    try expect.equal(0, try countMatches(g, differ, .utf8, literal));
 }
 
 test "eq? and any-of? compare UTF-16 text with UTF-8 literals, astral code points too" {
@@ -427,9 +428,9 @@ test "eq? and any-of? compare UTF-16 text with UTF-8 literals, astral code point
     const n = try std.unicode.utf8ToUtf16Le(&units, utf8);
     // utf8ToUtf16Le stores each unit little-endian: these bytes are UTF-16LE.
     const text = std.mem.sliceAsBytes(units[0..n]);
-    try std.testing.expectEqual(1, try countMatches(g, text, .utf16le, "((string) @s (#eq? @s \"\\\"h\u{e9}llo \u{1f600}\\\"\"))"));
-    try std.testing.expectEqual(0, try countMatches(g, text, .utf16le, "((string) @s (#eq? @s \"\\\"h\u{e9}llo \u{1f601}\\\"\"))"));
-    try std.testing.expectEqual(1, try countMatches(g, text, .utf16le, "((string) @s (#any-of? @s \"x\" \"\\\"k\\\"\"))"));
+    try expect.equal(1, try countMatches(g, text, .utf16le, "((string) @s (#eq? @s \"\\\"h\u{e9}llo \u{1f600}\\\"\"))"));
+    try expect.equal(0, try countMatches(g, text, .utf16le, "((string) @s (#eq? @s \"\\\"h\u{e9}llo \u{1f601}\\\"\"))"));
+    try expect.equal(1, try countMatches(g, text, .utf16le, "((string) @s (#any-of? @s \"x\" \"\\\"k\\\"\"))"));
 }
 
 test "a field before a predicate is a syntax error at the field (libs/tree-sitter.patch)" {
@@ -438,8 +439,8 @@ test "a field before a predicate is a syntax error at the field (libs/tree-sitte
     // past its steps (UPSTREAM.md).
     const source = "(pair key: (#set! x))";
     var diagnostic: ts.QueryDiagnostic = .{};
-    try std.testing.expectError(error.Syntax, ts.Query.initDiagnostic(gpa, g.language(), source, .{ .dialect = .tree_sitter }, &diagnostic));
-    try std.testing.expectEqual(std.mem.find(u8, source, "key").?, diagnostic.offset);
+    try expect.failure(error.Syntax, ts.Query.initDiagnostic(gpa, g.language(), source, .{ .dialect = .tree_sitter }, &diagnostic));
+    try expect.equal(std.mem.find(u8, source, "key").?, diagnostic.offset);
 }
 
 test "tags: references in Rust" {
@@ -466,7 +467,7 @@ test "tags: references in Rust" {
         try std.testing.expectEqualStrings("area", source[t.name.start_byte..t.name.end_byte]);
         calls += 1;
     }
-    try std.testing.expectEqual(1, calls);
+    try expect.equal(1, calls);
 }
 
 /// The tags of `source` under `tags`, with their docs.
@@ -495,7 +496,7 @@ test "tags: JavaScript docs selected by select-adjacent! and cleaned by strip!" 
         if (t.role == .definition and std.mem.eql(u8, source[t.name.start_byte..t.name.end_byte], "add")) break t;
     } else return error.TestUnexpectedResult;
     // The comment above the blank line is not adjacent.
-    try std.testing.expectEqual(2, add.docs.len);
+    try expect.equal(2, add.docs.len);
     var buffer: [128]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buffer);
     try tags.docText(gpa, add, docs.items, .{ .slice = source }, &w);
@@ -541,7 +542,7 @@ test "tags: (#is-not? local) drops names a locals query defines in scope, as far
         var docs: std.ArrayList(ts.Range) = .empty;
         defer docs.deinit(gpa);
         try collectTags(g, &tags, source, &out, &docs);
-        try std.testing.expectEqual(case[1].len, out.items.len);
+        try expect.equal(case[1].len, out.items.len);
         for (out.items, case[1]) |t, name| try std.testing.expectEqualStrings(name, source[t.name.start_byte..t.name.end_byte]);
     }
 }
@@ -598,7 +599,7 @@ test "the allocator seam balances: a parse, an edit and a query" {
     var matches = cursor.matches(io, &query, tree.rootNode(), .{ .slice = "[1, 2, {\"a\": 3}]" }, .{});
     var n: usize = 0;
     while (try matches.next()) |_| n += 1;
-    try std.testing.expectEqual(@as(usize, 3), n);
+    try expect.equal(@as(usize, 3), n);
     const s = try sexp(tree.rootNode());
     gpa.free(s);
 }
@@ -660,7 +661,7 @@ fn parsesAnyBytes(g: *const ts.Grammar, case: *shakedown.Case) !void {
     defer whole.deinit();
     try std.testing.expect(whole.rootNode().endByte() <= text.len);
     const pieces: Drawn = try .init(case, text, .utf8);
-    var read = try parser.parse(case.io(), .{ .reader = &pieces.reader }, null, .{});
+    var read = try parser.parse(io, .{ .reader = &pieces.reader }, null, .{});
     defer read.deinit();
     const a = try sexp(whole.rootNode());
     defer gpa.free(a);
@@ -736,16 +737,16 @@ fn eqMatchesText(g: *const ts.Grammar, case: *shakedown.Case) !void {
         try parser.setLanguage(g.language());
         const pieces: Drawn = try .init(case, form[0], form[1]);
         const input: ts.Input = if (form[2]) .{ .reader = &pieces.reader } else .{ .slice = form[0] };
-        var tree = try parser.parse(case.io(), input, null, .{});
+        var tree = try parser.parse(io, input, null, .{});
         defer tree.deinit();
         var query = try ts.Query.init(gpa, g.language(), source, .{ .dialect = .tree_sitter });
         defer query.deinit();
         var cursor = try ts.QueryCursor.init(gpa);
         defer cursor.deinit();
         var count: usize = 0;
-        var matches = cursor.matches(case.io(), &query, tree.rootNode(), input, .{});
+        var matches = cursor.matches(io, &query, tree.rootNode(), input, .{});
         while (try matches.next()) |_| count += 1;
-        try std.testing.expectEqual(equal, count);
+        try expect.equal(equal, count);
     }
 }
 
@@ -801,20 +802,20 @@ test "layers: HTML scripts by type (gsub!) and as modules, styles in elements an
     var layers: ts.Layers = try .init(gpa, html, &names.resolver, .{});
     defer layers.deinit();
     const changed = try layers.update(io, .{ .slice = text }, .everything, .{});
-    try std.testing.expectEqualSlices(ts.Range, &.{.everything}, changed);
+    try expect.equalSlices(ts.Range, &.{.everything}, changed);
     var buffer: [8][]const u8 = undefined;
     const scripts = layerTexts(&layers, text, "javascript", &buffer);
-    try std.testing.expectEqual(2, scripts.len);
+    try expect.equal(2, scripts.len);
     try std.testing.expectEqualStrings("let a = 1;", scripts[0]);
     try std.testing.expectEqualStrings("b();", scripts[1]);
     const styles = layerTexts(&layers, text, "css", &buffer);
-    try std.testing.expectEqual(2, styles.len);
+    try expect.equal(2, styles.len);
     try std.testing.expectEqualStrings("p { color: red; }", styles[0]);
     try std.testing.expectEqualStrings("color: blue", styles[1]);
     for (layers.all()[1..]) |l| {
-        try std.testing.expectEqual(@as(?u32, layers.all()[0].id), l.parent);
+        try expect.equal(@as(?u32, layers.all()[0].id), l.parent);
         // Positions are absolute: the tree starts where its range does.
-        try std.testing.expectEqual(l.ranges[0].start_byte, l.tree.rootNode().startByte());
+        try expect.equal(l.ranges[0].start_byte, l.tree.rootNode().startByte());
     }
 }
 
@@ -834,11 +835,11 @@ test "layers: Markdown front matter by rows (offset!), inline text, fences neste
     // `(#offset! @injection.content 1 0 -1 0)`: the lines between the fences.
     try std.testing.expectEqualStrings("title: x\n", layerTexts(&layers, text, "json", &buffer)[0]);
     const inline_texts = layerTexts(&layers, text, "markdown_inline", &buffer);
-    try std.testing.expectEqual(2, inline_texts.len);
+    try expect.equal(2, inline_texts.len);
     try std.testing.expectEqualStrings("T *e*", inline_texts[0]);
     try std.testing.expectEqualStrings("para", inline_texts[1]);
     const zig_texts = layerTexts(&layers, text, "zig", &buffer);
-    try std.testing.expectEqual(2, zig_texts.len);
+    try expect.equal(2, zig_texts.len);
     try std.testing.expectEqualStrings("const s = 1;\n", zig_texts[0]);
     try std.testing.expectEqualStrings("const y = 2;\n", zig_texts[1]);
     var depths: [2]u8 = undefined;
@@ -848,11 +849,11 @@ test "layers: Markdown front matter by rows (offset!), inline text, fences neste
         depths[n] = l.depth;
         n += 1;
     };
-    try std.testing.expectEqual([2]u8{ 1, 2 }, depths);
+    try expect.equal([2]u8{ 1, 2 }, depths);
     // `injection.combined`: both blocks, one tree.
     const html_layer = layerOf(&layers, "html").?;
-    try std.testing.expectEqual(2, html_layer.ranges.len);
-    try std.testing.expectEqual(1, countLayers(&layers, "html"));
+    try expect.equal(2, html_layer.ranges.len);
+    try expect.equal(1, countLayers(&layers, "html"));
     try std.testing.expect(!html_layer.tree.rootNode().hasError());
 }
 
@@ -896,7 +897,7 @@ test "layers: an edit parses again only the layers it touches, and an injection 
     for (changed) |r| covered = covered or (r.start_byte <= at and at + 2 <= r.end_byte);
     try std.testing.expect(covered);
     // The style's layer was left alone.
-    try std.testing.expectEqual(css_tree, layerOf(&layers, "css").?.tree.raw);
+    try expect.equal(css_tree, layerOf(&layers, "css").?.tree.raw);
 
     // The script goes, and its layer with it.
     var buffer2: [128]u8 = undefined;
@@ -904,7 +905,7 @@ test "layers: an edit parses again only the layers it touches, and an injection 
     const removed, const e2 = splice(&buffer2, edited, 0, end, "");
     try layers.edit(e2);
     _ = try layers.update(io, .{ .slice = removed }, .everything, .{});
-    try std.testing.expectEqual(0, countLayers(&layers, "javascript"));
+    try expect.equal(0, countLayers(&layers, "javascript"));
     try std.testing.expectEqualStrings("p { color: red; }", layerTexts(&layers, removed, "css", &texts)[0]);
 }
 
@@ -923,13 +924,13 @@ test "layers: injections resolve over the wanted range, combined ones over the w
     var layers: ts.Layers = try .init(gpa, md, &names.resolver, .{});
     defer layers.deinit();
     _ = try layers.update(io, .{ .slice = text }, .{ .end_byte = 45, .end_point = .{ .row = 7 } }, .{});
-    try std.testing.expectEqual(1, countLayers(&layers, "zig"));
+    try expect.equal(1, countLayers(&layers, "zig"));
     // The first filler paragraph starts at byte 41.
-    try std.testing.expectEqual(1, countLayers(&layers, "markdown_inline"));
-    try std.testing.expectEqual(2, layerOf(&layers, "html").?.ranges.len);
+    try expect.equal(1, countLayers(&layers, "markdown_inline"));
+    try expect.equal(2, layerOf(&layers, "html").?.ranges.len);
     _ = try layers.update(io, .{ .slice = text }, .everything, .{});
-    try std.testing.expectEqual(2, countLayers(&layers, "zig"));
-    try std.testing.expectEqual(40, countLayers(&layers, "markdown_inline"));
+    try expect.equal(2, countLayers(&layers, "zig"));
+    try expect.equal(40, countLayers(&layers, "markdown_inline"));
 }
 
 test "layers: a snapshot keeps its trees after the layers change" {
@@ -946,8 +947,8 @@ test "layers: a snapshot keeps its trees after the layers change" {
     const removed, const e = splice(&buffer, text, 0, @intCast(text.len), "<p></p>");
     try layers.edit(e);
     _ = try layers.update(io, .{ .slice = removed }, .everything, .{});
-    try std.testing.expectEqual(1, layers.all().len);
-    try std.testing.expectEqual(2, snapshot.layers.len);
+    try expect.equal(1, layers.all().len);
+    try expect.equal(2, snapshot.layers.len);
     try std.testing.expectEqualStrings("program", snapshot.layers[1].tree.rootNode().kind());
 }
 
@@ -976,9 +977,9 @@ test "layers: UTF-16 text names its injections the same" {
     const script = layerOf(&layers, "javascript").?;
     // Ranges are in bytes of the UTF-16 text.
     const start: u32 = @intCast(2 * std.mem.find(u8, utf8, "let").?);
-    try std.testing.expectEqual(start, script.ranges[0].start_byte);
+    try expect.equal(start, script.ranges[0].start_byte);
     try std.testing.expect(!script.tree.rootNode().hasError());
-    try std.testing.expectEqual(1, countLayers(&layers, "css"));
+    try expect.equal(1, countLayers(&layers, "css"));
 }
 
 test "layers: an update past its deadline pauses, and the next one finishes the layers" {
@@ -994,11 +995,11 @@ test "layers: an update past its deadline pauses, and the next one finishes the 
     var layers: ts.Layers = try .init(gpa, html, &names.resolver, .{});
     defer layers.deinit();
     const past = std.Io.Clock.Timestamp.now(io, .awake);
-    try std.testing.expectError(error.Paused, layers.update(io, .{ .slice = text.items }, .everything, .{ .deadline = past }));
+    try expect.failure(error.Paused, layers.update(io, .{ .slice = text.items }, .everything, .{ .deadline = past }));
     _ = try layers.update(io, .{ .slice = text.items }, .everything, .{});
     const script = layerOf(&layers, "javascript").?;
     try std.testing.expect(!script.tree.rootNode().hasError());
-    try std.testing.expectEqual(1, countLayers(&layers, "javascript"));
+    try expect.equal(1, countLayers(&layers, "javascript"));
 }
 
 test "tags: ztreesitter's own Swift and C# queries tag definitions, calls, members, types and imports" {

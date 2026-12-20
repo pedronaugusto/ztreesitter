@@ -18,6 +18,7 @@
 //! they are in Vim.
 
 const std = @import("std");
+const expect = @import("shakedown").expect;
 
 pub const Dialect = enum { vim, rust };
 
@@ -904,7 +905,7 @@ fn expectMatch(dialect: Dialect, pattern: []const u8, text: []const u8, want: bo
     defer gpa.destroy(m);
     m.start(&p);
     for (0..text.len) |i| m.feed(text[i..][0..1]);
-    try std.testing.expectEqual(want, m.finish());
+    try expect.equal(want, m.finish());
 }
 
 test "rust dialect: what tags and grammar queries use" {
@@ -987,7 +988,7 @@ test "patterns outside the supported set are refused" {
         .{ .rust, "(?i:a)b" },
         .{ .rust, "(?i)a(?-i)b" },
     }) |case| {
-        try std.testing.expectError(error.InvalidPattern, compile(gpa, case[1], case[0]));
+        try expect.failure(error.InvalidPattern, compile(gpa, case[1], case[0]));
     }
 }
 
@@ -1008,7 +1009,7 @@ test "find gives leftmost-first spans, and replaceAll replaces as the regex crat
     for (cases) |c| {
         var p = try compile(gpa, c[0], .rust);
         defer p.deinit(gpa);
-        try std.testing.expectEqual(c[2], f.find(&p, c[1], 0));
+        try expect.equal(c[2], f.find(&p, c[1], 0));
     }
     const replaced = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
         .{ "x*", "ab", "-", "-a-b-" },

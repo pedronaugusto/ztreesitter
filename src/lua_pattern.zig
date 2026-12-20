@@ -12,6 +12,7 @@
 //! does past `lstrlib.c`'s recursion limit ("pattern too complex").
 
 const std = @import("std");
+const expect = @import("shakedown").expect;
 
 pub const Error = error{InvalidPattern};
 
@@ -448,8 +449,8 @@ test "Lua patterns as Neovim's lua-match? uses them" {
     try t.expect(!try finds("abbc", "^ab?c$"));
     try t.expect(try finds("", "^$"));
     try t.expect(try finds("x]", "[]]"));
-    try t.expectError(error.InvalidPattern, validate("[abc"));
-    try t.expectError(error.InvalidPattern, validate("(abc"));
+    try expect.failure(error.InvalidPattern, validate("[abc"));
+    try expect.failure(error.InvalidPattern, validate("(abc"));
     try validate("^[A-Z][A-Z_0-9]*$");
 }
 
@@ -458,15 +459,14 @@ fn finds(subject: []const u8, pattern: []const u8) !bool {
 }
 
 test "validation refuses what matching would" {
-    const t = std.testing;
     for ([_][]const u8{ "%1", "(a%1)", "%0", "(a)%2", "%f", "%fa", "%b(", ")" }) |pattern| {
-        try t.expectError(error.InvalidPattern, validate(pattern));
+        try expect.failure(error.InvalidPattern, validate(pattern));
     }
     try validate("(a)%1");
     try validate("()a%1");
     try validate("%f[%w]");
     var buffer: [2 * (max_captures + 1)]u8 = undefined;
-    try t.expectError(error.InvalidPattern, validate(repeat(&buffer, "()", max_captures + 1)));
+    try expect.failure(error.InvalidPattern, validate(repeat(&buffer, "()", max_captures + 1)));
     try validate(repeat(&buffer, "()", max_captures));
 }
 
@@ -475,12 +475,12 @@ test "a search past its step budget stops" {
     // Five nested repetitions over a run that never ends in `b`: polynomial
     // backtracking, far past the budget.
     const run: [4096]u8 = @splat('a');
-    try t.expectError(error.TooManySteps, finds(&run, "a*a*a*a*a*b"));
+    try expect.failure(error.TooManySteps, finds(&run, "a*a*a*a*a*b"));
     // The same pattern where it matches is quick.
     try t.expect(try finds("aaab", "a*a*a*a*a*b"));
     // Deep recursion is the same refusal, as in Lua ("pattern too complex").
     var buffer: [600]u8 = undefined;
-    try t.expectError(error.TooManySteps, finds(&run, repeat(&buffer, "a?", 300)));
+    try expect.failure(error.TooManySteps, finds(&run, repeat(&buffer, "a?", 300)));
 }
 
 test "gsub replaces as Lua's string.gsub" {
@@ -498,9 +498,9 @@ test "gsub replaces as Lua's string.gsub" {
     try t.expectEqualStrings("<ab>", try gsub(io, "ab", try .init("^(.*)$"), "<%1>", &buffer));
     try t.expectEqualStrings("1:a 3:b", try gsub(io, "a b", try .init("()(%a)"), "%1:%2", &buffer));
     try t.expectEqualStrings("[x]%", try gsub(io, "x", try .init("x"), "[%0]%%", &buffer));
-    try t.expectError(error.InvalidReplacement, gsub(io, "x", try .init("x"), "%a", &buffer));
-    try t.expectError(error.InvalidReplacement, gsub(io, "x", try .init("(x)"), "%2", &buffer));
-    try t.expectError(error.NoSpaceLeft, gsub(io, "abc", try .init("."), "xx", buffer[0..5]));
+    try expect.failure(error.InvalidReplacement, gsub(io, "x", try .init("x"), "%a", &buffer));
+    try expect.failure(error.InvalidReplacement, gsub(io, "x", try .init("(x)"), "%2", &buffer));
+    try expect.failure(error.NoSpaceLeft, gsub(io, "abc", try .init("."), "xx", buffer[0..5]));
 }
 
 fn repeat(buffer: []u8, item: []const u8, n: usize) []const u8 {

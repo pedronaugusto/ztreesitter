@@ -26,6 +26,7 @@
 //! writing or publishing anything.
 
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const builtin = @import("builtin");
@@ -190,7 +191,7 @@ const LuaReader = struct {
         return .{ .kind = kind, .text = rest[0..len] };
     }
 
-    fn expect(r: *LuaReader, text: []const u8) !void {
+    fn consume(r: *LuaReader, text: []const u8) !void {
         const t = try r.next();
         if (!std.mem.eql(u8, t.text, text)) return error.LuaSyntax;
     }
@@ -223,13 +224,13 @@ const LuaReader = struct {
             _ = try r.next();
             const after = try r.peek();
             if (t.kind == .name and std.mem.eql(u8, after.text, "=")) {
-                try r.expect("=");
+                try r.consume("=");
                 try keyed.put(r.arena, t.text, try r.value());
             } else if (t.kind == .punct and std.mem.eql(u8, t.text, "[")) {
                 const key = try r.value();
                 if (key != .string) return error.LuaSyntax;
-                try r.expect("]");
-                try r.expect("=");
+                try r.consume("]");
+                try r.consume("=");
                 try keyed.put(r.arena, key.string, try r.value());
             } else {
                 r.pos = saved;
@@ -237,7 +238,7 @@ const LuaReader = struct {
             }
             if (std.mem.eql(u8, (try r.peek()).text, ",")) _ = try r.next();
         }
-        try r.expect("}");
+        try r.consume("}");
         if (items.items.len != 0 and keyed.count() != 0) return error.LuaMixedTable;
         if (items.items.len != 0) return .{ .list = items.items };
         return .{ .table = keyed };
@@ -1635,7 +1636,7 @@ test "a generated mirror is written only under a ref that names its generator" {
     try std.testing.expectEqualStrings("refs/mirror/alex-pinkus/tree-sitter-swift/0123456789abcdef0123456789abcdef01234567", group.ref);
     try checkRef(&group);
     group.ref = try a.print("{s}{s}", .{ group.ref, generator_suffix });
-    try std.testing.expectError(error.MirrorRef, checkRef(&group));
+    try expect.failure(error.MirrorRef, checkRef(&group));
 
     // Generated: the commit and the generator, and the commit alone is refused.
     entry.generated = "generated/swift";
@@ -1643,5 +1644,5 @@ test "a generated mirror is written only under a ref that names its generator" {
     try std.testing.expectEqualStrings("refs/mirror/alex-pinkus/tree-sitter-swift/0123456789abcdef0123456789abcdef01234567-tree-sitter-" ++ runtime_version, group.ref);
     try checkRef(&group);
     group.ref = "refs/mirror/alex-pinkus/tree-sitter-swift/0123456789abcdef0123456789abcdef01234567";
-    try std.testing.expectError(error.MirrorRef, checkRef(&group));
+    try expect.failure(error.MirrorRef, checkRef(&group));
 }
