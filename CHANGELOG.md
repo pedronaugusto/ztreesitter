@@ -6,10 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-20
+
 ### Changed
 
 - Development on preflight 0.23.1, the workflow generated for it; `site` in ci/preflight.json says what the package
   is in a release's `site.json`.
+- Pins aegis 0.5.1.
 
 ## [0.1.0] - 2026-12-20
 
