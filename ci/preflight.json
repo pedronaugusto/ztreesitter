@@ -1,4 +1,5 @@
 {
+  "site": {"description": "tree-sitter for Zig: the runtime, a Zig API, query predicates, tags and a grammar catalogue", "category": "text", "license": "MIT AND Unicode-DFS-2016"},
   "policy": "family",
   "sources": [
     "src",
