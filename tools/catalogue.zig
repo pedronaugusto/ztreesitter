@@ -1129,30 +1129,6 @@ fn publishMirror(ctx: *github.Context, root: []const u8, group: *const Group) ![
     return github.runChecked(ctx, &.{ "git", "-C", root, "rev-parse", group.ref }, .{});
 }
 
-/// The commit's tree as GitHub's archive of it unpacks, for `zig fetch` to
-/// hash what the build will download.
-fn exportCommit(ctx: *github.Context, root: []const u8, sha: []const u8) ![]const u8 {
-    const dest = ctx.path(&.{ ctx.cache, "published", sha });
-    if (github.isDir(ctx.io, dest)) return dest;
-    const archive = try std.process.run(ctx.gpa, ctx.io, .{ .argv = &.{ "git", "-C", root, "archive", "--format=tar", sha } });
-    defer ctx.gpa.free(archive.stdout);
-    defer ctx.gpa.free(archive.stderr);
-    if (!archive.term.success()) {
-        std.log.err("git archive {s}: {s}", .{ sha, archive.stderr });
-        return error.CommandFailed;
-    }
-    const tmp = try ctx.temporary();
-    {
-        var dir = try Io.Dir.cwd().openDir(ctx.io, tmp, .{});
-        defer dir.close(ctx.io);
-        var input: Io.Reader = .fixed(archive.stdout);
-        try std.tar.extract(ctx.io, dir, &input, .{});
-    }
-    try Io.Dir.cwd().createDirPath(ctx.io, std.Io.Dir.path.dirname(dest).?);
-    try Io.Dir.rename(Io.Dir.cwd(), tmp, Io.Dir.cwd(), dest, ctx.io);
-    return dest;
-}
-
 fn helixTags(ctx: *github.Context, helix_root: []const u8) ![]const HelixTag {
     const text = try github.readFile(ctx, ctx.arena, ctx.path(&.{ helix_root, "languages.toml" }));
     var out: std.ArrayList(HelixTag) = .empty;
@@ -1576,7 +1552,7 @@ fn catalogue(ctx: *github.Context, o: Options) !u8 {
             return 1;
         }
         const sha = try publishMirror(ctx, o.root, g);
-        g.out = try exportCommit(ctx, o.root, sha);
+        g.out = try github.exportCommit(ctx, o.root, sha);
         for (g.entries.items) |e| {
             e.package_url = try a.print("{s}/archive/{s}.tar.gz", .{ repository, sha });
             e.package_dir = g.out;

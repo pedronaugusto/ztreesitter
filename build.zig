@@ -95,7 +95,11 @@ pub fn dev(b: *std.Build, tools: type) void {
     const filters: []const []const u8 = if (test_filter) |f| &.{f} else &.{};
 
     const package = b.dependency("ztreesitter", .{ .target = target, .optimize = optimize });
-    const host_aegis = b.dependency("aegis", .{ .target = b.graph.host }).module("aegis");
+    // The tools' aegis and hold, asked for with the same arguments, so hold's
+    // aegis is this one module.
+    const host_tools: std.lang.Optimize = .debug;
+    const host_aegis = b.dependency("aegis", .{ .target = b.graph.host, .optimize = host_tools }).module("aegis");
+    const host_hold = b.dependency("hold", .{ .target = b.graph.host, .optimize = host_tools }).module("hold");
     const p = package.builder;
     // The sanitized suite's runtime and module are dev's own, from the package's sources; a
     // consumer's are never sanitized.
@@ -240,7 +244,12 @@ pub fn dev(b: *std.Build, tools: type) void {
         .root_module = b.createModule(.{
             .root_source_file = p.path("tools/upstream.zig"),
             .target = b.graph.host,
-            .imports = &.{.{ .name = "aegis", .module = host_aegis }},
+            .optimize = host_tools,
+            .imports = &.{
+                .{ .name = "aegis", .module = host_aegis },
+                .{ .name = "hold", .module = host_hold },
+                .{ .name = "catalogue", .module = b.createModule(.{ .root_source_file = p.path("grammars/catalogue.zig") }) },
+            },
         }),
     });
     const vendor = b.addRunArtifact(upstream);
@@ -263,12 +272,25 @@ pub fn dev(b: *std.Build, tools: type) void {
     }
     b.step("verify-mirror", "Compare each selected grammar's mirror with its upstream commit (network; -Dgrammars=all for every one)").dependOn(&mirror.step);
 
+    const seed = b.addRunArtifact(upstream);
+    seed.has_side_effects = true;
+    seed.addArg("seed");
+    seed.addDirectoryArg2(p.path("."), .{});
+    seed.addDirectoryArg2(upstream_cache, .{});
+    seed.addFileArg(.zig_exe);
+    seed.addPassthruArgs();
+    b.step("seed-mirrors", "Put grammar mirrors into zig's package cache from this clone's refs: -Dgrammars=none -- GRAMMAR... (all for every one)").dependOn(&seed.step);
+
     const generator = b.addExecutable(.{
         .name = "catalogue",
         .root_module = b.createModule(.{
             .root_source_file = p.path("tools/catalogue.zig"),
             .target = b.graph.host,
-            .imports = &.{.{ .name = "aegis", .module = host_aegis }},
+            .optimize = host_tools,
+            .imports = &.{
+                .{ .name = "aegis", .module = host_aegis },
+                .{ .name = "hold", .module = host_hold },
+            },
         }),
     });
     const regenerate = b.addRunArtifact(generator);
@@ -292,6 +314,7 @@ pub fn dev(b: *std.Build, tools: type) void {
             .imports = &.{
                 .{ .name = "aegis", .module = b.dependency("aegis", .{ .target = b.graph.host, .optimize = optimize }).module("aegis") },
                 .{ .name = "shakedown", .module = b.dependency("shakedown", .{ .target = b.graph.host, .optimize = optimize }).module("shakedown") },
+                .{ .name = "hold", .module = b.dependency("hold", .{ .target = b.graph.host, .optimize = optimize }).module("hold") },
             },
         }),
     });

@@ -1,10 +1,14 @@
 //! What the catalogue tool and the upstream checks share: a GitHub
 //! repository at a commit, unpacked into a cache; the commands they run
 //! (git, zig, the tree-sitter CLI); and reading the trees they compare.
+//! Every archive is unpacked by hold, which refuses a name or a link that
+//! leads out of its directory.
 
 const std = @import("std");
 const Io = std.Io;
 const aegis = @import("aegis");
+const hold = @import("hold");
+const expect = @import("shakedown").expect;
 const Allocator = std.mem.Allocator;
 
 pub const Context = struct {
@@ -122,19 +126,122 @@ pub fn download(ctx: *Context, url: []const u8, commit: []const u8) ![]const u8 
     }
 
     const tmp = try ctx.temporary();
+    defer remove(ctx, tmp);
     {
-        var dir = try Io.Dir.cwd().openDir(ctx.io, tmp, .{});
-        defer dir.close(ctx.io);
         var input: Io.Reader = .fixed(body.written());
         const window = try ctx.gpa.alloc(u8, std.compress.flate.max_window_len);
         defer ctx.gpa.free(window);
         var gzip: std.compress.flate.Decompress = .init(&input, .gzip, window);
-        // GitHub's archives hold one directory, `<name>-<commit>/`.
-        try std.tar.extract(ctx.io, dir, &gzip.reader, .{ .strip_components = 1 });
+        try unpack(ctx, tmp, &gzip.reader);
+    }
+    // GitHub's archives hold one directory, `<name>-<commit>/`, which
+    // becomes `dest`.
+    const top = try onlyDirectory(ctx, tmp);
+    try Io.Dir.cwd().createDirPath(ctx.io, std.Io.Dir.path.dirname(dest).?);
+    try Io.Dir.rename(Io.Dir.cwd(), top, Io.Dir.cwd(), dest, ctx.io);
+    return dest;
+}
+
+/// The commit's tree as GitHub's archive of it unpacks, for `zig fetch` to
+/// hash what the build will download: `git archive` of `sha` in the
+/// repository at `root`, unpacked under the cache once; its path.
+pub fn exportCommit(ctx: *Context, root: []const u8, sha: []const u8) ![]const u8 {
+    const dest = ctx.path(&.{ ctx.cache, "published", sha });
+    if (isDir(ctx.io, dest)) return dest;
+    // No line-ending conversion: the hash is of the bytes git stores.
+    const archive = try std.process.run(ctx.gpa, ctx.io, .{ .argv = &.{ "git", "-C", root, "-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive", "--format=tar", sha } });
+    defer ctx.gpa.free(archive.stdout);
+    defer ctx.gpa.free(archive.stderr);
+    if (!archive.term.success()) {
+        std.log.err("git archive {s}: {s}", .{ sha, archive.stderr });
+        return error.CommandFailed;
+    }
+    const tmp = try ctx.temporary();
+    {
+        var input: Io.Reader = .fixed(archive.stdout);
+        try unpack(ctx, tmp, &input);
     }
     try Io.Dir.cwd().createDirPath(ctx.io, std.Io.Dir.path.dirname(dest).?);
     try Io.Dir.rename(Io.Dir.cwd(), tmp, Io.Dir.cwd(), dest, ctx.io);
     return dest;
+}
+
+/// Unpacks the tar stream `archive` into the existing directory `into`,
+/// with hold's rules for an archive from elsewhere: no name and no link
+/// that leads out of `into`, no device or FIFO, and no set-user-ID,
+/// set-group-ID or sticky bit. Executable bits are kept: `zig fetch`
+/// hashes them.
+fn unpack(ctx: *Context, into: []const u8, archive: *Io.Reader) !void {
+    var dir = try Io.Dir.cwd().openDir(ctx.io, into, .{});
+    defer dir.close(ctx.io);
+    var diagnostic: hold.Diagnostic = .{};
+    unpackInto(ctx.io, ctx.gpa, dir, archive, &diagnostic) catch |err| {
+        std.log.err("{s}: archive refused at entry {d}: {t} ({t})", .{ into, diagnostic.entry, err, diagnostic.reason });
+        return err;
+    };
+}
+
+/// `unpack` into an open directory; where hold refuses the archive,
+/// `diagnostic` says at which entry and why.
+fn unpackInto(io: Io, gpa: Allocator, dir: Io.Dir, archive: *Io.Reader, diagnostic: *hold.Diagnostic) !void {
+    const buffer = try gpa.alloc(u8, 64 * 1024);
+    defer gpa.free(buffer);
+    var reader: hold.tar.Reader = .init(gpa, archive, buffer, .{ .diagnostic = diagnostic });
+    defer reader.deinit();
+    _ = try hold.extract(io, gpa, dir, .{ .tar = &reader }, .{ .diagnostic = diagnostic });
+}
+
+fn tarOf(gpa: Allocator, entries: []const hold.Entry, contents: []const []const u8) ![]u8 {
+    var out: Io.Writer.Allocating = .init(gpa);
+    errdefer out.deinit();
+    var writer: hold.tar.Writer = .init(&out.writer, &.{}, .{});
+    for (entries, contents) |entry, bytes| try writer.add(.{ .entry = entry }, bytes);
+    try writer.finish();
+    return out.toOwnedSlice();
+}
+
+test "an archive is unpacked with its executable bits, and a link that leads out of it is refused" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    {
+        const archive = try tarOf(gpa, &.{
+            .{ .name = "repo-0123/", .kind = .directory, .mode = 0o755 },
+            .{ .name = "repo-0123/build.sh", .size = 3, .mode = 0o4775 },
+            .{ .name = "repo-0123/queries", .kind = .symlink, .link = "build.sh" },
+        }, &.{ "", "ok\n", "" });
+        defer gpa.free(archive);
+        var input: Io.Reader = .fixed(archive);
+        var diagnostic: hold.Diagnostic = .{};
+        try unpackInto(io, gpa, tmp.dir, &input, &diagnostic);
+        const st = try tmp.dir.statFile(io, "repo-0123/build.sh", .{});
+        try expect.equal(@as(std.posix.mode_t, 0o755), st.permissions.toMode() & 0o7777);
+    }
+    for ([_][]const u8{ "../../etc", "/etc", "../repo-0123/../../x" }) |target| {
+        const archive = try tarOf(gpa, &.{
+            .{ .name = "repo-0123/", .kind = .directory },
+            .{ .name = "repo-0123/out", .kind = .symlink, .link = target },
+        }, &.{ "", "" });
+        defer gpa.free(archive);
+        var input: Io.Reader = .fixed(archive);
+        var diagnostic: hold.Diagnostic = .{};
+        try expect.failure(error.UnsafeLink, unpackInto(io, gpa, tmp.dir, &input, &diagnostic));
+    }
+}
+
+/// The one entry of `parent`, a directory: the top of a GitHub archive.
+fn onlyDirectory(ctx: *Context, parent: []const u8) ![]const u8 {
+    var dir = try Io.Dir.cwd().openDir(ctx.io, parent, .{ .iterate = true });
+    defer dir.close(ctx.io);
+    var it = dir.iterate();
+    var found: ?[]const u8 = null;
+    while (try it.next(ctx.io)) |entry| {
+        if (found != null or entry.kind != .directory) break;
+        found = ctx.path(&.{ parent, entry.name });
+    } else if (found) |top| return top;
+    std.log.err("{s}: an archive from GitHub holds one directory", .{parent});
+    return error.UnexpectedArchive;
 }
 
 pub const Output = struct {

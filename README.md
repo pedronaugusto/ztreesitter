@@ -254,9 +254,10 @@ compares `libs/tree-sitter` with the pinned upstream commit plus
 `zig build verify-mirror` compares each selected grammar's mirror with its
 repository at the catalogued commit (`-Dgrammars=all` for every one).
 
-While this repository is private, Zig cannot fetch the mirrors from GitHub;
-`ci/seed-mirrors.sh GRAMMAR...` puts them in the package cache from the local
-refs.
+`zig build seed-mirrors -Dgrammars=none -- GRAMMAR...` (`all` for every one)
+puts mirrors into Zig's package cache from this clone's refs, fetching a
+mirror commit it lacks from origin, so the build finds mirrors whose refs are
+not pushed yet without downloading them.
 
 [CI](.github/workflows/ci.yml) is preflight's gate, generated from
 `ci/workflow.json` by `bay generate`: the source checks (formatting, glint's

@@ -10,10 +10,18 @@
 //!       Every file of each grammar mirror DIR is the grammar repository's at
 //!       COMMIT, unmodified, but PROVENANCE and the generated parsers it
 //!       names.
+//!   upstream seed ROOT CACHE ZIG GRAMMAR...
+//!       Each named grammar's mirror (every one for `all`) put into zig's
+//!       package cache from the clone at ROOT, which fetches a mirror commit
+//!       it lacks from origin: the build then finds the mirror without
+//!       downloading it, as for mirror refs not pushed yet.
 
 const std = @import("std");
 const Io = std.Io;
+const catalogue = @import("catalogue");
 const github = @import("github.zig");
+
+const Grammar = std.meta.Elem(@TypeOf(catalogue.grammars));
 
 /// The vendored runtime. UPSTREAM.md names the same tag and commit; the
 /// re-vendor procedure there changes them together.
@@ -42,14 +50,56 @@ pub fn main(init: std.process.Init) !u8 {
         var ctx: github.Context = try .init(arena, init.gpa, init.io, init.environ_map, args[2], args[3]);
         defer ctx.deinit();
         break :blk try mirrors(&ctx, out, args[4..]);
+    } else if (std.mem.eql(u8, mode, "seed") and args.len >= 6) blk: {
+        var ctx: github.Context = try .init(arena, init.gpa, init.io, init.environ_map, args[3], args[4]);
+        defer ctx.deinit();
+        break :blk try seed(&ctx, out, args[2], args[5..]);
     } else return usage();
     try out.flush();
     return status;
 }
 
 fn usage() u8 {
-    std.log.err("usage: upstream vendor ROOT CACHE ZIG | upstream mirror CACHE ZIG (NAME URL COMMIT DIR)...", .{});
+    std.log.err("usage: upstream vendor ROOT CACHE ZIG | upstream mirror CACHE ZIG (NAME URL COMMIT DIR)... | upstream seed ROOT CACHE ZIG GRAMMAR...", .{});
     return 2;
+}
+
+/// Puts each named grammar's mirror into zig's package cache: `zig fetch`
+/// of its commit's tree as GitHub's archive of it unpacks, which hashes as
+/// the archive the build would download.
+fn seed(ctx: *github.Context, out: *Io.Writer, root: []const u8, names: []const []const u8) !u8 {
+    var wanted: std.ArrayList(*const Grammar) = .empty;
+    for (names) |name| {
+        if (std.mem.eql(u8, name, "all")) {
+            for (catalogue.grammars) |*g| try wanted.append(ctx.arena, g);
+            continue;
+        }
+        const g = find(name) orelse {
+            std.log.err("seed: no grammar named {s} in the catalogue", .{name});
+            return 1;
+        };
+        try wanted.append(ctx.arena, g);
+    }
+    var seeded: std.StringHashMapUnmanaged(void) = .empty;
+    for (wanted.items) |g| {
+        if ((try seeded.getOrPut(ctx.arena, g.mirror)).found_existing) continue;
+        // GitHub serves any commit reachable from a ref, the mirrors' hidden
+        // refs included. A mirror commit has no parent, so fetching it whole
+        // leaves the clone as deep as it was.
+        const present = try github.run(ctx, &.{ "git", "-C", root, "cat-file", "-e", try ctx.arena.print("{s}^{{commit}}", .{g.mirror}) }, .{});
+        if (!present.ok()) _ = try github.runChecked(ctx, &.{ "git", "-C", root, "fetch", "--quiet", "origin", g.mirror }, .{});
+        const tree = try github.exportCommit(ctx, root, g.mirror);
+        const hash = try github.runChecked(ctx, &.{ ctx.zig, "fetch", tree }, .{ .cwd = root });
+        try out.print("seed: {s} {s}\n", .{ g.name, hash });
+    }
+    return 0;
+}
+
+fn find(name: []const u8) ?*const Grammar {
+    for (catalogue.grammars) |*g| {
+        if (std.mem.eql(u8, g.name, name)) return g;
+    }
+    return null;
 }
 
 fn vendor(ctx: *github.Context, out: *Io.Writer, root: []const u8) !u8 {
