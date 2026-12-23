@@ -420,8 +420,13 @@ pub const Layers = struct {
         // from `wanted`.
         const region: Range = if (inj.combined) .everything else wanted;
         if (l.list.items(.resolved)[i]) |r| if (r.start_byte <= wanted.start_byte and wanted.end_byte <= r.end_byte) return;
-        // None of its injections is wanted; the root's ranges are empty.
-        if (!inj.combined and parent.ranges.len != 0 and !inside(parent.ranges, wanted)) return;
+        // It lies outside `wanted`, and so do its injections: a child found
+        // there is no longer one. The root's ranges are empty.
+        if (!inj.combined and parent.ranges.len != 0 and !inside(parent.ranges, wanted)) {
+            try l.dropUnkept(i, wanted);
+            l.list.items(.resolved)[i] = wanted;
+            return;
+        }
 
         var arena_state: std.heap.ArenaAllocator = .init(l.gpa);
         defer arena_state.deinit();
@@ -571,8 +576,13 @@ pub const Layers = struct {
             l.changed.appendSliceAssumeCapacity(ranges);
         }
 
-        // Children no spec kept, and their descendants.
-        next = l.list.items(.first_child)[i];
+        try l.dropUnkept(i, wanted);
+    }
+
+    /// Drop the children of layer `i` that no spec kept and the specs over
+    /// `wanted` cover.
+    fn dropUnkept(l: *Layers, i: usize, wanted: Range) error{OutOfMemory}!void {
+        var next = l.list.items(.first_child)[i];
         while (next) |j| : (next = l.list.items(.next_sibling)[j]) {
             l.looked += 1;
             if (l.list.items(.kept)[j]) continue;

@@ -1454,6 +1454,37 @@ test "layers: a child found again is the first that overlaps, however its siblin
     try expect.equal(1 + 2 + 4, layers.all().len);
 }
 
+test "layers: a child where its parent no longer lies goes, though only its place is wanted" {
+    const json = try need("json");
+    // Strings combine into one layer, whose numbers are each a layer.
+    const host = jsonInjecting(json, "((string_content) @injection.content (#set! injection.language \"json\") (#set! injection.combined))");
+    const middle = jsonInjecting(json, "((number) @injection.content (#set! injection.language \"json\"))");
+    const one: One = .{ .grammar = &middle };
+    const text = "[\"[1]\", \"[2]\"]";
+    var layers: ts.Layers = try .init(gpa, &host, &one.resolver, .{ .max_depth = 2 });
+    defer layers.deinit();
+    _ = try layers.update(io, .{ .slice = text }, .everything, .{});
+    try expect.equal(1 + 1 + 2, layers.all().len);
+
+    // The first string becomes an array of the root's own.
+    var buffer: [16]u8 = undefined;
+    const opened, const first = splice(&buffer, text, 1, 1, "");
+    try layers.edit(first);
+    var buffer2: [16]u8 = undefined;
+    const edited, const second = splice(&buffer2, opened, 4, 1, "");
+    try layers.edit(second);
+    try std.testing.expectEqualStrings("[[1], \"[2]\"]", edited);
+    _ = try layers.update(io, .{ .slice = edited }, .{
+        .start_byte = 2,
+        .start_point = .{ .column = 2 },
+        .end_byte = 3,
+        .end_point = .{ .column = 3 },
+    }, .{});
+    try expect.equal(1 + 1 + 1, layers.all().len);
+    const left = layers.all()[2].ranges[0];
+    try std.testing.expectEqualStrings("2", edited[left.start_byte..left.end_byte]);
+}
+
 test "layers: a snapshot keeps its trees after the layers change" {
     const html = try need("html");
     _ = try need("javascript");
