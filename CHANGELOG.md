@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `match?` and `strip!` patterns mean what their syntax says or are refused with `error.InvalidPattern`. Vim's: `\s` is a space or a tab, `\v` is taken anywhere, a backslash in a collection escapes only what Vim says it does, and `\_`, `\f`, `[[=a=]]`, `[[.a.]]` and `[[:word:]]` are refused. The regex crate's: `\<` and `\>` are word boundaries, a class opens with literal dashes, and nested classes, `&&`, `--` and `~~` in a class, `\b{start}` and its like, and `[\e]` are refused.
 - `Query.init` frees everything it took when it returns `error.OutOfMemory`.
 - A name in the query options' `passthrough` is neither evaluated nor refused, one the dialect knows (`match?`) too.
 - A query iteration stopped by `error.Paused` or `error.Canceled` goes on from where it stopped, matches in progress kept, and then ends: the runtime no longer discards them when its progress callback stops it (`libs/tree-sitter.patch`).

@@ -21,9 +21,9 @@ const subject_alphabet = "aAb_1 .\n(é";
 
 const regex_alphabets = [_][]const u8{
     // The regex crate's syntax.
-    "ab.^$|()[]-*+?{},0123\\AzbBdDwWsS?:i-msxuUR",
+    "ab.^$|()[]-*+?{},0123\\AzbBdDwWsS?:i-msxuUR&~<>",
     // Vim's very-magic syntax.
-    "ab.^$|()[]-*+=@{},0123\\%<>cvVmM~&",
+    "ab.^$|()[]-*+=@{},0123\\%<>cvVmM~&_fs:",
 };
 
 /// A pattern either compiles or is refused, and a compiled one gives one

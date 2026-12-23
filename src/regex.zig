@@ -13,9 +13,10 @@
 //! a `Matcher`'s thread lists are fixed arrays sized by `max_instructions`.
 //!
 //! What is not supported fails to compile with `error.InvalidPattern`:
-//! lookaround (Vim's `@=`, `@!`), back-references, Vim's `\%` atoms and `~`,
-//! and Unicode classes. `\w`, `\d` and `\s` are ASCII in both dialects, as
-//! they are in Vim.
+//! lookaround (Vim's `@=`, `@!`), back-references, Vim's `\%`, `\_` and
+//! file-name (`\f`) atoms and `~`, classes nested or combined (`[a&&b]`), and
+//! Unicode classes. `\w`, `\d` and `\s` are ASCII in both dialects, as they
+//! are in Vim, whose `\s` is a space or a tab alone.
 
 const std = @import("std");
 const expect = @import("shakedown").expect;
@@ -289,15 +290,25 @@ const Parser = struct {
                 p.ignore_case = false;
                 return null;
             },
+            // Very magic, the mode a pattern is in already.
+            'v' => return null,
             'e' => return try p.add(.{ .char = 0x1b }),
             'a', 'A', 'l', 'L', 'u', 'U', 'x', 'X', 'h', 'H', 'o', 'O' => return try p.add(.{ .class = try p.named(ch) }),
-            '%', 'z', '@' => if (ch != '@') return error.InvalidPattern,
+            // `\_s` and its like take a newline too; `\f` is a file name's
+            // character, by an option.
+            '%', 'z', '_', 'f' => return error.InvalidPattern,
             else => {},
         } else switch (ch) {
             'A' => return try p.add(.{ .assert = .text_start }),
             'z' => return try p.add(.{ .assert = .text_end }),
-            'b' => return try p.add(.{ .assert = .word_boundary }),
+            'b' => {
+                // `\b{start}` and its like.
+                if (p.peek() == '{' and p.pos + 1 < p.src.len and std.ascii.isAlphabetic(p.src[p.pos + 1])) return error.InvalidPattern;
+                return try p.add(.{ .assert = .word_boundary });
+            },
             'B' => return try p.add(.{ .assert = .not_word_boundary }),
+            '<' => return try p.add(.{ .assert = .word_start }),
+            '>' => return try p.add(.{ .assert = .word_end }),
             'x', 'u', 'p', 'P' => return error.InvalidPattern,
             else => {},
         }
@@ -317,10 +328,13 @@ const Parser = struct {
         }
     }
 
-    fn namedRanges(ch: u8) struct { []const [2]u21, bool } {
+    fn namedRanges(dialect: Dialect, ch: u8) struct { []const [2]u21, bool } {
         const word = &[_][2]u21{ .{ '0', '9' }, .{ 'A', 'Z' }, .{ '_', '_' }, .{ 'a', 'z' } };
         const digit = &[_][2]u21{.{ '0', '9' }};
-        const space = &[_][2]u21{ .{ '\t', '\r' }, .{ ' ', ' ' } };
+        const space: []const [2]u21 = switch (dialect) {
+            .vim => &.{ .{ '\t', '\t' }, .{ ' ', ' ' } },
+            .rust => &.{ .{ '\t', '\r' }, .{ ' ', ' ' } },
+        };
         const alpha = &[_][2]u21{ .{ 'A', 'Z' }, .{ 'a', 'z' } };
         const lower = &[_][2]u21{.{ 'a', 'z' }};
         const upper = &[_][2]u21{.{ 'A', 'Z' }};
@@ -351,7 +365,7 @@ const Parser = struct {
     }
 
     fn named(p: *Parser, ch: u8) Error!u16 {
-        const ranges, const negated = namedRanges(ch);
+        const ranges, const negated = namedRanges(p.dialect, ch);
         return p.addClass(negated, ranges);
     }
 
@@ -368,6 +382,11 @@ const Parser = struct {
         const negated = p.eat('^');
         var ranges: std.ArrayList([2]u21) = .empty;
         var first = true;
+        // Every `-` a class of the regex crate's opens with is a member.
+        if (p.dialect == .rust) while (p.eat('-')) {
+            try ranges.append(p.arena, .{ '-', '-' });
+            first = false;
+        };
         while (true) {
             const ch = p.peek() orelse return error.InvalidPattern;
             if (ch == ']' and !first) {
@@ -375,13 +394,23 @@ const Parser = struct {
                 break;
             }
             first = false;
-            if (ch == '[' and p.pos + 1 < p.src.len and p.src[p.pos + 1] == ':') {
+            const next: ?u8 = if (p.pos + 1 < p.src.len) p.src[p.pos + 1] else null;
+            if (ch == '[' and next == ':') {
                 try p.posixClass(&ranges);
                 continue;
             }
+            switch (p.dialect) {
+                // A nested class, and the operators between classes.
+                .rust => if (ch == '[' or ((ch == '&' or ch == '-' or ch == '~') and next == ch)) return error.InvalidPattern,
+                // An equivalence class, and a collation element.
+                .vim => if (ch == '[' and (next == '=' or next == '.')) return error.InvalidPattern,
+            }
             const lo = try p.bracketChar(&ranges) orelse continue;
             var hi = lo;
-            if (p.peek() == '-' and p.pos + 1 < p.src.len and p.src[p.pos + 1] != ']') {
+            // In the regex crate's, a `-` before another opens an operator.
+            const ranged = p.peek() == '-' and p.pos + 1 < p.src.len and p.src[p.pos + 1] != ']' and
+                !(p.dialect == .rust and p.src[p.pos + 1] == '-');
+            if (ranged) {
                 p.pos += 1;
                 hi = try p.bracketChar(&ranges) orelse return error.InvalidPattern;
                 if (hi < lo) return error.InvalidPattern;
@@ -397,14 +426,29 @@ const Parser = struct {
         if (p.peek() != '\\') return try p.codepoint();
         p.pos += 1;
         const ch = p.peek() orelse return error.InvalidPattern;
+        if (p.dialect == .vim) switch (ch) {
+            'n', 't', 'r', ']', '^', '-', '\\' => {},
+            'e' => {
+                p.pos += 1;
+                return 0x1b;
+            },
+            'b' => {
+                p.pos += 1;
+                return 0x08;
+            },
+            // A code point by its number.
+            'd', 'o', 'x', 'u', 'U' => return error.InvalidPattern,
+            // Before any other character the backslash is a member itself,
+            // `\w` and its like among them.
+            else => return '\\',
+        };
         p.pos += 1;
         switch (ch) {
             'n' => return '\n',
             't' => return '\t',
             'r' => return '\r',
-            'e' => return 0x1b,
             'w', 'd', 's' => {
-                const named_ranges, _ = namedRanges(ch);
+                const named_ranges, _ = namedRanges(p.dialect, ch);
                 try ranges.appendSlice(p.arena, named_ranges);
                 return null;
             },
@@ -433,6 +477,8 @@ const Parser = struct {
             .{ "punct", &.{ .{ '!', '/' }, .{ ':', '@' }, .{ '[', '`' }, .{ '{', '~' } } },
             .{ "word", &.{ .{ '0', '9' }, .{ 'A', 'Z' }, .{ '_', '_' }, .{ 'a', 'z' } } },
         };
+        // The regex crate's alone.
+        if (p.dialect == .vim and std.mem.eql(u8, name, "word")) return error.InvalidPattern;
         for (table) |entry| if (std.mem.eql(u8, entry[0], name)) {
             try ranges.appendSlice(p.arena, entry[1]);
             return;
@@ -520,13 +566,6 @@ pub fn compile(gpa: std.mem.Allocator, pattern: []const u8, dialect: Dialect) Er
         for (parser.classes.items) |cls| gpa.free(cls.ranges);
         parser.classes.deinit(gpa);
     }
-    // Neovim's own mode prefixes: `\v` is what it adds; others are refused
-    // rather than silently read as very magic.
-    if (dialect == .vim and pattern.len >= 2 and pattern[0] == '\\') switch (pattern[1]) {
-        'v' => parser.pos = 2,
-        'm', 'M', 'V' => return error.InvalidPattern,
-        else => {},
-    };
     const root = try parser.alternation();
     if (parser.pos != pattern.len) return error.InvalidPattern;
 
@@ -962,6 +1001,35 @@ test "vim dialect: what nvim-treesitter's match? patterns mean" {
     try expectMatch(.vim, "%(ab)+$", "xabab", true);
     try expectMatch(.vim, "<foo>", "a foo b", true);
     try expectMatch(.vim, "<foo>", "afoob", false);
+    // `\v` changes nothing, wherever it stands.
+    try expectMatch(.vim, "\\v^(foo|bar)$", "foo", true);
+    try expectMatch(.vim, "\\c\\v^(foo|bar)$", "FOO", true);
+    try expectMatch(.vim, "\\@a", "@a", true);
+    // `\s` is a space or a tab, not a newline.
+    try expectMatch(.vim, "^\\s$", "\t", true);
+    try expectMatch(.vim, "^\\s$", "\n", false);
+    try expectMatch(.vim, "^\\S$", "\n", true);
+    // In a collection a backslash escapes `]`, `^`, `-`, itself and a few
+    // letters, and is a member before anything else.
+    try expectMatch(.vim, "^[\\]\\-]+$", "]-", true);
+    try expectMatch(.vim, "^[\\]\\-]+$", "\\", false);
+    try expectMatch(.vim, "^[\\w]+$", "\\w", true);
+    try expectMatch(.vim, "^[\\w]+$", "a", false);
+    try expectMatch(.vim, "^[+--]$", ",", true);
+}
+
+test "rust dialect: a class opens with literal dashes, and `\\<` and `\\>` are word boundaries" {
+    try expectMatch(.rust, "^[--a]+$", "-a", true);
+    try expectMatch(.rust, "^[--a]+$", "0", false);
+    try expectMatch(.rust, "^[^-]$", "-", false);
+    try expectMatch(.rust, "^[a-]+$", "a-", true);
+    try expectMatch(.rust, "^[!-\\[]+$", "[A", true);
+    try expectMatch(.rust, "^[a&~]+$", "a&~", true);
+    try expectMatch(.rust, "^[[:alpha:]_]+$", "a_b", true);
+    try expectMatch(.rust, "\\<foo\\>", "a foo b", true);
+    try expectMatch(.rust, "\\<foo\\>", "<foo>", true);
+    try expectMatch(.rust, "\\<foo\\>", "afoo", false);
+    try expectMatch(.rust, "^\\s$", "\n", true);
 }
 
 test "patterns outside the supported set are refused" {
@@ -974,6 +1042,24 @@ test "patterns outside the supported set are refused" {
         .{ .rust, "(a" },
         .{ .rust, "[a" },
         .{ .vim, "\\mfoo" },
+        .{ .vim, "\\Mfoo" },
+        .{ .vim, "\\Vfoo" },
+        .{ .vim, "a\\_sb" },
+        .{ .vim, "\\_[a-z]" },
+        .{ .vim, "\\f" },
+        .{ .vim, "[[=a=]]" },
+        .{ .vim, "[[.a.]]" },
+        .{ .vim, "[[:word:]]" },
+        .{ .vim, "[\\d123]" },
+        .{ .vim, "[\\u20ac]" },
+        .{ .rust, "[a-z&&[^aeiou]]" },
+        .{ .rust, "[a-z&&aeiou]" },
+        .{ .rust, "[a-z--aeiou]" },
+        .{ .rust, "[a--b]" },
+        .{ .rust, "[a~~b]" },
+        .{ .rust, "[a[bc]]" },
+        .{ .rust, "[\\e]" },
+        .{ .rust, "\\b{start}foo" },
         // F05: flags the matcher does not honour change what a pattern means,
         // so they are refused rather than ignored.
         .{ .rust, "(?m)^b$" },
