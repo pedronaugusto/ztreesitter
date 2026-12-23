@@ -1322,6 +1322,102 @@ test "layers: an update canceled in a gsub! says so, and the next one finishes t
     }
 }
 
+/// Every injection to one grammar, whatever its name.
+const One = struct {
+    resolver: ts.InjectionResolver = .{ .resolve = resolve },
+    grammar: *const ts.Grammar,
+
+    fn resolve(r: *const ts.InjectionResolver, _: []const u8) ?*const ts.Grammar {
+        const self: *const One = @fieldParentPtr("resolver", r);
+        return self.grammar;
+    }
+};
+
+test "layers: an update's own work grows with the layers, not with their square" {
+    const json = try need("json");
+    // A layer per string, each with an injection query of its own.
+    const host = jsonInjecting(json, "((string_content) @injection.content (#set! injection.language \"json\"))");
+    const one: One = .{ .grammar = &host };
+    // Looked at by the first update, by one after an edit that wants a few
+    // layers, and by one that removes half of them.
+    var looked: [2][3]u64 = undefined;
+    for ([_]usize{ 1000, 2000 }, &looked) |n, *counts| {
+        const item = "\"1\", ";
+        const text = try gpa.alloc(u8, n * item.len + 3);
+        defer gpa.free(text);
+        text[0] = '[';
+        for (0..n) |i| @memcpy(text[1 + i * item.len ..][0..item.len], item);
+        @memcpy(text[1 + n * item.len ..], "2]");
+        var layers: ts.Layers = try .init(gpa, &host, &one.resolver, .{});
+        defer layers.deinit();
+        _ = try layers.update(io, .{ .slice = text }, .everything, .{});
+        try expect.equal(n + 1, layers.all().len);
+        counts[0] = layers.looked;
+
+        const buffer = try gpa.alloc(u8, text.len + 1);
+        defer gpa.free(buffer);
+        const longer, const typed = splice(buffer, text, 3, 0, "7");
+        try layers.edit(typed);
+        _ = try layers.update(io, .{ .slice = longer }, .{ .end_byte = 60, .end_point = .{ .column = 60 } }, .{});
+        try expect.equal(n + 1, layers.all().len);
+        try std.testing.expectEqualStrings("17", longer[layers.all()[1].ranges[0].start_byte..layers.all()[1].ranges[0].end_byte]);
+        const last = layers.all()[n].ranges[0];
+        try std.testing.expectEqualStrings("1", longer[last.start_byte..last.end_byte]);
+        counts[1] = layers.looked - counts[0];
+
+        const rest = try gpa.alloc(u8, longer.len);
+        defer gpa.free(rest);
+        const shorter, const cut = splice(rest, longer, 1, @intCast(1 + n / 2 * item.len), "");
+        try layers.edit(cut);
+        _ = try layers.update(io, .{ .slice = shorter }, .everything, .{});
+        try expect.equal(n / 2 + 1, layers.all().len);
+        counts[2] = layers.looked - counts[0] - counts[1];
+    }
+    for (looked[0], looked[1]) |half, whole| {
+        try std.testing.expect(half > 0);
+        try std.testing.expect(whole < 3 * half);
+    }
+}
+
+test "layers: a child found again is the first that overlaps, however its siblings nest" {
+    const json = try need("json");
+    // Arrays and their numbers, all of one language: nested layers.
+    const host = jsonInjecting(json,
+        \\((array) @injection.content (#set! injection.language "json") (#set! injection.include-children))
+        \\((number) @injection.content (#set! injection.language "json"))
+    );
+    const one: One = .{ .grammar = json };
+    const text = "[[1, 2, 3], [4, [5, 6]], 7]";
+    var layers: ts.Layers = try .init(gpa, &host, &one.resolver, .{});
+    defer layers.deinit();
+    _ = try layers.update(io, .{ .slice = text }, .everything, .{});
+    try expect.equal(1 + 4 + 7, layers.all().len);
+    var ids: [12]u32 = undefined;
+    for (layers.all(), &ids) |l, *id| id.* = l.id;
+
+    // Every layer after the edit is one from before it.
+    var buffer: [32]u8 = undefined;
+    const at: u32 = @intCast(std.mem.findScalar(u8, text, '6').?);
+    const edited, const e = splice(&buffer, text, at, 1, "66");
+    try layers.edit(e);
+    _ = try layers.update(io, .{ .slice = edited }, .everything, .{});
+    try expect.equal(ids.len, layers.all().len);
+    for (layers.all(), ids) |l, id| {
+        try expect.equal(id, l.id);
+        try std.testing.expect(!l.tree.rootNode().hasError());
+    }
+
+    // The nested arrays go, the rest stays.
+    var buffer2: [32]u8 = undefined;
+    const from: u32 = @intCast(std.mem.find(u8, edited, "[4").?);
+    const to: u32 = @intCast(std.mem.find(u8, edited, "7]").?);
+    const removed, const e2 = splice(&buffer2, edited, from, to - from, "");
+    try layers.edit(e2);
+    _ = try layers.update(io, .{ .slice = removed }, .everything, .{});
+    try std.testing.expectEqualStrings("[[1, 2, 3], 7]", removed);
+    try expect.equal(1 + 2 + 4, layers.all().len);
+}
+
 test "layers: a snapshot keeps its trees after the layers change" {
     const html = try need("html");
     _ = try need("javascript");

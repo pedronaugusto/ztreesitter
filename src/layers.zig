@@ -75,7 +75,7 @@ pub const Layers = struct {
     root: *const Grammar,
     resolver: *const Resolver,
     options: Options,
-    /// Parents before their children.
+    /// Parents before their children, by ascending id.
     list: std.MultiArrayList(Entry) = .empty,
     next_id: u32 = 0,
     /// One parser per language, not per layer: Markdown makes a layer per
@@ -89,6 +89,9 @@ pub const Layers = struct {
     returned: bool = false,
     /// Edited since `update` last read the layers' moved ranges back.
     edited: bool = false,
+    /// How many times `update` looked at a layer: what it costs beside
+    /// parsing and querying.
+    looked: u64 = 0,
 
     const Entry = struct {
         layer: Layer,
@@ -99,6 +102,30 @@ pub const Layers = struct {
         resolved: ?Range = null,
         /// The pattern whose matches it combines.
         combined: ?u16 = null,
+
+        // One `update`'s own, set by `link`: indices in `list`, which only
+        // grows until `compact`.
+
+        /// The layer it was injected into; the root's own.
+        above: u32 = 0,
+        /// The layers injected into it before this `update`.
+        first_child: ?u32 = null,
+        next_sibling: ?u32 = null,
+        /// Left unparsed, or below one that was: its injections are stale.
+        skipped: bool = false,
+        /// An injection found again.
+        kept: bool = false,
+        /// To be removed by `compact`.
+        gone: bool = false,
+    };
+
+    /// One range of a child, in an array sorted by start.
+    const Span = struct {
+        start: u32,
+        end: u32,
+        child: u32,
+        /// The last end in the part of the array this span is the middle of.
+        reach: u32 = 0,
     };
 
     /// A grammar's injection query and what layering reads of it.
@@ -191,19 +218,20 @@ pub const Layers = struct {
             try l.list.append(l.gpa, .{ .layer = .{ .id = l.newId(), .parent = null, .grammar = l.root, .tree = tree, .ranges = &.{}, .depth = 0 } });
             l.changed.appendAssumeCapacity(.everything);
         }
-        // Layers left unparsed, whose injections are stale with them.
-        var skipped: std.AutoHashMapUnmanaged(u32, void) = .empty;
-        defer skipped.deinit(l.gpa);
+        l.link();
+        defer l.compact();
         var i: usize = 0;
         while (i < l.list.len) : (i += 1) {
+            l.looked += 1;
             const entry = l.list.get(i);
-            if (entry.layer.parent) |p| if (skipped.contains(p)) {
-                try skipped.put(l.gpa, entry.layer.id, {});
+            if (entry.gone) continue;
+            if (l.list.items(.skipped)[entry.above]) {
+                l.list.items(.skipped)[i] = true;
                 continue;
-            };
+            }
             if (entry.dirty) {
                 if (i != 0 and entry.combined == null and !intersects(entry.layer.ranges, wanted)) {
-                    try skipped.put(l.gpa, entry.layer.id, {});
+                    l.list.items(.skipped)[i] = true;
                     continue;
                 }
                 try l.reparse(io, input, i, options);
@@ -213,6 +241,61 @@ pub const Layers = struct {
         mergeRanges(&l.changed);
         l.returned = true;
         return l.changed.items;
+    }
+
+    /// Start an `update`'s pass over the layers: each with its parent and
+    /// its children, none skipped, kept or gone.
+    fn link(l: *Layers) void {
+        const layers = l.list.items(.layer);
+        const above = l.list.items(.above);
+        const first_child = l.list.items(.first_child);
+        const next_sibling = l.list.items(.next_sibling);
+        @memset(first_child, null);
+        @memset(l.list.items(.skipped), false);
+        @memset(l.list.items(.kept), false);
+        @memset(l.list.items(.gone), false);
+        // From the last, so that children are linked in their order.
+        var j = layers.len;
+        while (j > 1) {
+            j -= 1;
+            l.looked += 1;
+            const parent = std.sort.binarySearch(Layer, layers[0..j], layers[j].parent.?, orderId) orelse unreachable; // unreachable: `drop` takes a layer's children with it
+            above[j] = @intCast(parent);
+            next_sibling[j] = first_child[parent];
+            first_child[parent] = @intCast(j);
+        }
+    }
+
+    fn orderId(id: u32, layer: Layer) std.math.Order {
+        return std.math.order(id, layer.id);
+    }
+
+    /// Mark layer `j` and those below it gone, their ranges changed.
+    fn drop(l: *Layers, j: u32) error{OutOfMemory}!void {
+        l.looked += 1;
+        // Should memory run out below, it stays with children missing: its
+        // injections are to be resolved again.
+        l.list.items(.resolved)[j] = null;
+        var next = l.list.items(.first_child)[j];
+        while (next) |k| : (next = l.list.items(.next_sibling)[k]) try l.drop(k);
+        try l.changed.appendSlice(l.gpa, l.list.items(.layer)[j].ranges);
+        l.list.items(.gone)[j] = true;
+    }
+
+    /// Remove the layers marked gone.
+    fn compact(l: *Layers) void {
+        var n: usize = 0;
+        for (0..l.list.len) |j| {
+            var entry = l.list.get(j);
+            if (entry.gone) {
+                entry.layer.tree.deinit();
+                l.gpa.free(entry.layer.ranges);
+                continue;
+            }
+            if (n != j) l.list.set(n, entry);
+            n += 1;
+        }
+        l.list.shrinkRetainingCapacity(n);
     }
 
     /// Immutable copies of the layers, for another thread.
@@ -317,6 +400,9 @@ pub const Layers = struct {
     /// ranges (the ranges between come from the same nodes).
     const SpecKey = struct { grammar: *const Grammar, start: u32, end: u32, count: usize };
 
+    /// The matches one combined layer is made of: a pattern's for a language.
+    const CombinedKey = struct { grammar: *const Grammar, pattern: u16 };
+
     /// One layer the injection query asks for.
     const Spec = struct {
         grammar: *const Grammar,
@@ -334,11 +420,15 @@ pub const Layers = struct {
         // from `wanted`.
         const region: Range = if (inj.combined) .everything else wanted;
         if (l.list.items(.resolved)[i]) |r| if (r.start_byte <= wanted.start_byte and wanted.end_byte <= r.end_byte) return;
+        // None of its injections is wanted; the root's ranges are empty.
+        if (!inj.combined and parent.ranges.len != 0 and !inside(parent.ranges, wanted)) return;
 
         var arena_state: std.heap.ArenaAllocator = .init(l.gpa);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
         var specs: std.ArrayList(Spec) = .empty;
+        // Where in `specs` the combined ones are.
+        var combined_specs: std.AutoHashMapUnmanaged(CombinedKey, usize) = .empty;
 
         const q = &inj.query;
         l.cursor.setByteRange(region.start_byte, region.end_byte);
@@ -357,13 +447,14 @@ pub const Layers = struct {
             if (!combined and !intersects(ranges.items, wanted)) continue;
             const grammar = try l.languageOf(io, input, q, inj, m, i) orelse continue;
             if (combined) {
-                for (specs.items) |*s| {
-                    if (s.combined == m.pattern and s.grammar == grammar) {
-                        try s.ranges.appendSlice(arena, ranges.items);
-                        break;
-                    }
-                } else try specs.append(arena, .{ .grammar = grammar, .combined = m.pattern, .ranges = ranges });
-            } else try specs.append(arena, .{ .grammar = grammar, .combined = null, .ranges = ranges });
+                const slot = try combined_specs.getOrPut(arena, .{ .grammar = grammar, .pattern = m.pattern });
+                if (slot.found_existing) {
+                    try specs.items[slot.value_ptr.*].ranges.appendSlice(arena, ranges.items);
+                    continue;
+                }
+                slot.value_ptr.* = specs.items.len;
+            }
+            try specs.append(arena, .{ .grammar = grammar, .combined = if (combined) m.pattern else null, .ranges = ranges });
         }
 
         // Two patterns may inject one language over the same ranges (a
@@ -380,7 +471,7 @@ pub const Layers = struct {
             }
             try unique.append(arena, s.*);
         }
-        try l.reconcile(io, input, i, wanted, unique.items, options);
+        try l.reconcile(arena, io, input, i, wanted, unique.items, options);
         l.list.items(.resolved)[i] = wanted;
     }
 
@@ -389,9 +480,8 @@ pub const Layers = struct {
         const parent = l.list.items(.layer)[i];
         if (q.property(m.pattern, "injection.self", null) != null) return parent.grammar;
         if (q.property(m.pattern, "injection.parent", null) != null) {
-            const id = parent.parent orelse return null;
-            for (l.list.items(.layer)[0..i]) |p| if (p.id == id) return p.grammar;
-            return null;
+            if (parent.parent == null) return null;
+            return l.list.items(.layer)[l.list.items(.above)[i]].grammar;
         }
         // The name as the last `gsub!` left it, and room for the next.
         var buffers: [2][max_name]u8 = undefined;
@@ -425,20 +515,40 @@ pub const Layers = struct {
     /// layer; a child no spec kept is removed with its descendants when the
     /// specs cover where it lies: anywhere for a combined layer, `wanted`
     /// for the others.
-    fn reconcile(l: *Layers, io: std.Io, input: Input, i: usize, wanted: Range, specs: []Spec, options: UpdateOptions) UpdateError!void {
+    fn reconcile(l: *Layers, arena: std.mem.Allocator, io: std.Io, input: Input, i: usize, wanted: Range, specs: []Spec, options: UpdateOptions) UpdateError!void {
         const parent = l.list.items(.layer)[i];
-        var kept: std.AutoHashMapUnmanaged(u32, void) = .empty;
-        defer kept.deinit(l.gpa);
+        var combined: std.ArrayList(u32) = .empty;
+        var spans: std.ArrayList(Span) = .empty;
+        var next = l.list.items(.first_child)[i];
+        while (next) |j| : (next = l.list.items(.next_sibling)[j]) {
+            l.looked += 1;
+            if (l.list.items(.combined)[j] != null) {
+                try combined.append(arena, j);
+                continue;
+            }
+            for (l.list.items(.layer)[j].ranges) |r| try spans.append(arena, .{ .start = r.start_byte, .end = r.end_byte, .child = j });
+        }
+        std.mem.sort(Span, spans.items, {}, struct {
+            fn less(_: void, a: Span, b: Span) bool {
+                return a.start < b.start;
+            }
+        }.less);
+        _ = setReach(spans.items);
+
         for (specs) |s| {
             if (s.ranges.items.len == 0) continue;
-            const found = for (l.list.items(.layer), l.list.items(.combined), 0..) |child, combined, j| {
-                if (child.parent != parent.id or child.grammar != s.grammar or combined != s.combined) continue;
-                if (kept.contains(child.id)) continue;
-                if (s.combined != null or overlaps(child.ranges, s.ranges.items)) break j;
-            } else null;
+            var found: ?u32 = null;
+            if (s.combined) |pattern| {
+                for (combined.items) |j| {
+                    l.looked += 1;
+                    if (l.list.items(.combined)[j] != pattern or !l.unclaimed(j, s.grammar)) continue;
+                    found = j;
+                    break;
+                }
+            } else for (s.ranges.items) |r| l.findOver(spans.items, r, s.grammar, &found);
             if (found) |j| {
                 const child = &l.list.items(.layer)[j];
-                try kept.put(l.gpa, child.id, {});
+                l.list.items(.kept)[j] = true;
                 if (std.mem.eql(u8, std.mem.sliceAsBytes(child.ranges), std.mem.sliceAsBytes(s.ranges.items))) continue;
                 try l.changed.appendSlice(l.gpa, child.ranges);
                 const ranges = try l.gpa.dupe(Range, s.ranges.items);
@@ -448,41 +558,55 @@ pub const Layers = struct {
                 continue;
             }
             // Room first: once the list owns the tree, nothing may fail.
-            try kept.ensureUnusedCapacity(l.gpa, 1);
             try l.changed.ensureUnusedCapacity(l.gpa, s.ranges.items.len);
             const ranges = try l.gpa.dupe(Range, s.ranges.items);
             errdefer l.gpa.free(ranges);
             var tree = try l.parse(io, input, s.grammar, ranges, null, options);
             errdefer tree.deinit();
-            const id = l.newId();
             try l.list.append(l.gpa, .{
-                .layer = .{ .id = id, .parent = parent.id, .grammar = s.grammar, .tree = tree, .ranges = ranges, .depth = parent.depth + 1 },
+                .layer = .{ .id = l.newId(), .parent = parent.id, .grammar = s.grammar, .tree = tree, .ranges = ranges, .depth = parent.depth + 1 },
                 .combined = s.combined,
+                .above = @intCast(i),
             });
-            kept.putAssumeCapacity(id, {});
             l.changed.appendSliceAssumeCapacity(ranges);
         }
 
         // Children no spec kept, and their descendants.
-        var gone: std.AutoHashMapUnmanaged(u32, void) = .empty;
-        defer gone.deinit(l.gpa);
-        var j: usize = i + 1;
-        while (j < l.list.len) {
-            const child = l.list.items(.layer)[j];
-            const orphan = if (child.parent) |p| gone.contains(p) else false;
-            const covered = l.list.items(.combined)[j] != null or inside(child.ranges, wanted);
-            const dropped = child.parent == parent.id and !kept.contains(child.id) and covered;
-            if (!orphan and !dropped) {
-                j += 1;
-                continue;
-            }
-            try gone.put(l.gpa, child.id, {});
-            try l.changed.appendSlice(l.gpa, child.ranges);
-            var removed = l.list.get(j);
-            removed.layer.tree.deinit();
-            l.gpa.free(removed.layer.ranges);
-            l.list.orderedRemove(j);
+        next = l.list.items(.first_child)[i];
+        while (next) |j| : (next = l.list.items(.next_sibling)[j]) {
+            l.looked += 1;
+            if (l.list.items(.kept)[j]) continue;
+            if (l.list.items(.combined)[j] != null or inside(l.list.items(.layer)[j].ranges, wanted)) try l.drop(j);
         }
+    }
+
+    /// Whether child `j` is of `grammar`, and no spec's yet.
+    fn unclaimed(l: *const Layers, j: u32, grammar: *const Grammar) bool {
+        return !l.list.items(.kept)[j] and l.list.items(.layer)[j].grammar == grammar;
+    }
+
+    /// Lower `found` to the first unclaimed child of `grammar` with a range that
+    /// meets `r`: down the tree `spans` is, middle first, past the parts that
+    /// end before `r` or start after it.
+    fn findOver(l: *Layers, spans: []const Span, r: Range, grammar: *const Grammar, found: *?u32) void {
+        if (spans.len == 0) return;
+        const middle = spans.len / 2;
+        const span = spans[middle];
+        l.looked += 1;
+        if (span.reach <= r.start_byte) return;
+        l.findOver(spans[0..middle], r, grammar, found);
+        if (span.start >= r.end_byte) return;
+        if (span.end > r.start_byte and span.child < found.* orelse std.math.maxInt(u32) and l.unclaimed(span.child, grammar)) found.* = span.child;
+        l.findOver(spans[middle + 1 ..], r, grammar, found);
+    }
+
+    /// Set each span's `reach`, returning the last end of all.
+    fn setReach(spans: []Span) u32 {
+        if (spans.len == 0) return 0;
+        const middle = spans.len / 2;
+        const reach = @max(spans[middle].end, setReach(spans[0..middle]), setReach(spans[middle + 1 ..]));
+        spans[middle].reach = reach;
+        return reach;
     }
 };
 
@@ -648,11 +772,12 @@ fn lineStart(input: Input, r: Range, row: u32) ?u32 {
 
 /// Sort `ranges`, clip them to `within` (unless empty, the whole text),
 /// drop empty ones and merge overlapping ones: what the runtime accepts as
-/// included ranges.
+/// included ranges. `within` is ascending and disjoint.
 fn normalize(arena: std.mem.Allocator, ranges: *std.ArrayList(Range), within: []const Range) error{OutOfMemory}!void {
     if (within.len != 0) {
         var clipped: std.ArrayList(Range) = .empty;
-        for (ranges.items) |r| for (within) |w| {
+        for (ranges.items) |r| for (within[std.sort.partitionPoint(Range, within, r.start_byte, endsBy)..]) |w| {
+            if (w.start_byte >= r.end_byte) break;
             // The later start and the earlier end.
             const lo = if (r.start_byte >= w.start_byte) r else w;
             const hi = if (r.end_byte <= w.end_byte) r else w;
@@ -663,6 +788,10 @@ fn normalize(arena: std.mem.Allocator, ranges: *std.ArrayList(Range), within: []
     }
     sortRanges(ranges.items);
     mergeInPlace(ranges);
+}
+
+fn endsBy(byte: u32, r: Range) bool {
+    return r.end_byte <= byte;
 }
 
 fn sortRanges(items: []Range) void {
@@ -731,10 +860,5 @@ fn inside(ranges: []const Range, r: Range) bool {
 /// An edit of `[start, old_end]` touches a range of `ranges`, ends included.
 fn touches(ranges: []const Range, start: u32, old_end: u32) bool {
     for (ranges) |x| if (x.start_byte <= old_end and start <= x.end_byte) return true;
-    return false;
-}
-
-fn overlaps(a: []const Range, b: []const Range) bool {
-    for (b) |r| if (intersects(a, r)) return true;
     return false;
 }

@@ -17,6 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `Layers.update` costs time in proportion to the layers, not to their square: each layer finds its own children, those outside the wanted range are not queried unless their language combines injections, and layers that go are removed in one pass.
 - An injection whose `offset!` is malformed is parsed over its node's own range.
 - Several `gsub!` directives on one `@injection.language` each read what the one before left, and `Layers.update` canceled in one returns `error.Canceled`.
 - In tree-sitter's dialect `eq?` and `not-eq?` of two captures compare their nodes pair by pair and need as many of each, and their `any-` forms need one pair, as the Rust binding does.
