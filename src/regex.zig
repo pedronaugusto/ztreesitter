@@ -24,6 +24,8 @@ const expect = @import("shakedown").expect;
 pub const Dialect = enum { vim, rust };
 
 pub const max_instructions = 4096;
+/// How deep groups and repetitions nest, as the `regex` crate bounds them.
+pub const max_nesting = 250;
 
 pub const Error = error{ InvalidPattern, OutOfMemory };
 
@@ -96,11 +98,26 @@ const Parser = struct {
     pos: usize = 0,
     dialect: Dialect,
     nodes: std.ArrayList(Node) = .empty,
+    /// How many nodes deep each of `nodes` is, itself included: what the
+    /// compiler's recursion goes down.
+    heights: std.ArrayList(u16) = .empty,
     classes: std.ArrayList(Class) = .empty,
     ignore_case: bool = false,
+    /// The groups open at `pos`.
+    open: u16 = 0,
 
     fn add(p: *Parser, n: Node) Error!u32 {
+        var below: u16 = 0;
+        switch (n) {
+            .repeat => |r| below = p.heights.items[r.node],
+            .concat, .alt => |items| for (items) |i| {
+                below = @max(below, p.heights.items[i]);
+            },
+            else => {},
+        }
+        if (below == max_nesting) return error.InvalidPattern;
         try p.nodes.append(p.arena, n);
+        try p.heights.append(p.arena, below + 1);
         return @intCast(p.nodes.items.len - 1);
     }
 
@@ -130,6 +147,16 @@ const Parser = struct {
         while (p.eat('|')) try branches.append(p.arena, try p.concatenation());
         if (branches.items.len == 1) return branches.items[0];
         return p.add(.{ .alt = branches.items });
+    }
+
+    /// What a group holds, its opening read, and its `)`.
+    fn group(p: *Parser) Error!u32 {
+        if (p.open == max_nesting) return error.InvalidPattern;
+        p.open += 1;
+        defer p.open -= 1;
+        const inner = try p.alternation();
+        if (!p.eat(')')) return error.InvalidPattern;
+        return inner;
     }
 
     fn concatenation(p: *Parser) Error!u32 {
@@ -234,9 +261,7 @@ const Parser = struct {
                     }
                     if (!scoped) return null;
                 }
-                const inner = try p.alternation();
-                if (!p.eat(')')) return error.InvalidPattern;
-                return inner;
+                return try p.group();
             },
             '[' => return try p.bracket(),
             '.' => {
@@ -267,9 +292,7 @@ const Parser = struct {
             '%' => {
                 p.pos += 1;
                 if (!p.eat('(')) return error.InvalidPattern;
-                const inner = try p.alternation();
-                if (!p.eat(')')) return error.InvalidPattern;
-                return inner;
+                return try p.group();
             },
             '=', '{', '@', '~', '&' => return error.InvalidPattern,
             else => {},
@@ -533,7 +556,13 @@ const Compiler = struct {
             },
             .repeat => |r| {
                 var i: u32 = 0;
-                while (i < r.min) : (i += 1) try c.compile(r.node);
+                while (i < r.min) : (i += 1) {
+                    const before = c.here();
+                    try c.compile(r.node);
+                    // What takes no instruction matches the empty text alone,
+                    // however often it is repeated.
+                    if (c.here() == before) return;
+                }
                 if (r.max) |max| {
                     // Each optional copy: split body, end.
                     var splits: std.ArrayList(u16) = .empty;
@@ -1087,6 +1116,47 @@ test "patterns outside the supported set are refused" {
     }) |case| {
         try expect.failure(error.InvalidPattern, compile(gpa, case[1], case[0]));
     }
+}
+
+test "repeating an empty group compiles at once, to what matches the empty text" {
+    const cases = [_]struct { Dialect, []const u8 }{
+        .{ .rust, "^a(){4000000000}b$" },
+        .{ .rust, "^a(){4000000000}{4000000000}b$" },
+        .{ .rust, "^a(){4000000000,}b$" },
+        .{ .rust, "^a(c{0}){3,4000000000}b$" },
+        .{ .vim, "^a%(){4000000000}{4000000000}b$" },
+    };
+    for (cases) |case| {
+        try expectMatch(case[0], case[1], "ab", true);
+        try expectMatch(case[0], case[1], "acb", false);
+    }
+    try expectMatch(.rust, "^a(){0,3}b$", "ab", true);
+}
+
+test "nesting past the limit is refused, in groups and in repetitions" {
+    const gpa = std.testing.allocator;
+    const deep = 100_000;
+    const opens = try gpa.alloc(u8, deep);
+    defer gpa.free(opens);
+    @memset(opens, '(');
+    try expect.failure(error.InvalidPattern, compile(gpa, opens, .rust));
+    try expect.failure(error.InvalidPattern, compile(gpa, opens, .vim));
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(gpa);
+    try text.append(gpa, 'a');
+    for (0..deep) |_| try text.appendSlice(gpa, "{1}");
+    try expect.failure(error.InvalidPattern, compile(gpa, text.items, .rust));
+
+    text.clearRetainingCapacity();
+    try text.appendNTimes(gpa, '(', max_nesting);
+    try text.append(gpa, 'a');
+    try text.appendNTimes(gpa, ')', max_nesting);
+    try expectMatch(.rust, text.items, "ba", true);
+    // One after another they do not nest.
+    text.clearRetainingCapacity();
+    for (0..2 * max_nesting) |_| try text.appendSlice(gpa, "(a{1})");
+    var p = try compile(gpa, text.items, .rust);
+    p.deinit(gpa);
 }
 
 fn compileOnce(gpa: std.mem.Allocator, pattern: []const u8, dialect: Dialect) !void {

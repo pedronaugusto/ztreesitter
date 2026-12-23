@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A `match?` or `strip!` pattern compiles or is refused in bounded time and stack: an empty group repeated any number of times is the empty text, and groups and repetitions nest at most 250 deep, as in the `regex` crate.
 - `match?` reads the characters that follow a byte that is not UTF-8, as `strip!` does.
 - `match?` and `strip!` patterns mean what their syntax says or are refused with `error.InvalidPattern`. Vim's: `\s` is a space or a tab, `\v` is taken anywhere, a backslash in a collection escapes only what Vim says it does, and `\_`, `\f`, `[[=a=]]`, `[[.a.]]` and `[[:word:]]` are refused. The regex crate's: `\<` and `\>` are word boundaries, a class opens with literal dashes, and nested classes, `&&`, `--` and `~~` in a class, `\b{start}` and its like, and `[\e]` are refused.
 - `Query.init` frees everything it took when it returns `error.OutOfMemory`.
