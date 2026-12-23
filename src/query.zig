@@ -91,9 +91,11 @@ pub const Query = struct {
                 diagnostic.pattern = failure.pattern;
                 diagnostic.offset = start;
                 // The query and its strings go with this error; the source,
-                // which holds the name too, stays the caller's.
-                const at = std.mem.findPos(u8, source, start, failure.name) orelse unreachable; // unreachable: the runtime copied the name from the pattern's source
-                diagnostic.predicate = source[at..][0..failure.name.len];
+                // which holds the name too, stays the caller's. The runtime
+                // counts a query's strings in 16 bits: past that many, a name
+                // may be another string's, and none of the pattern's.
+                const at = std.mem.findPos(u8, source, start, failure.name);
+                diagnostic.predicate = if (at) |a| source[a..][0..failure.name.len] else "";
                 return err;
             };
         }
