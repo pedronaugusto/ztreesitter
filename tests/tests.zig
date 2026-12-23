@@ -443,6 +443,24 @@ test "a field before a predicate is a syntax error at the field (libs/tree-sitte
     try expect.equal(std.mem.find(u8, source, "key").?, diagnostic.offset);
 }
 
+test "a predicate error names its predicate from the caller's source" {
+    const g = try need("json");
+    const cases = [_]struct { ts.Query.Error, []const u8, []const u8 }{
+        .{ error.UnsupportedPredicate, "nope?", "(null) @n ((string) @s (#nope? @s))" },
+        .{ error.InvalidPredicate, "eq?", "(null) @n ((string) @s (#eq? @s))" },
+        .{ error.InvalidPattern, "match?", "(null) @n ((string) @s (#match? @s \"(\"))" },
+    };
+    for (cases) |case| {
+        const source = case[2];
+        var diagnostic: ts.QueryDiagnostic = .{};
+        try expect.failure(case[0], ts.Query.initDiagnostic(gpa, g.language(), source, .{ .dialect = .tree_sitter }, &diagnostic));
+        try std.testing.expectEqualStrings(case[1], diagnostic.predicate);
+        try expect.equal(1, diagnostic.pattern);
+        // The name lies in the source: nothing of the query outlives the error.
+        try expect.equal(std.mem.find(u8, source, case[1]).?, @intFromPtr(diagnostic.predicate.ptr) - @intFromPtr(source.ptr));
+    }
+}
+
 test "tags: references in Rust" {
     const g = try need("rust");
     const text = g.queries.tags orelse return error.SkipZigTest;

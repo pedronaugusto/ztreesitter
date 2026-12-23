@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `QueryDiagnostic.predicate` is a slice of the source given to `Query.initDiagnostic`, valid as long as that source.
+
 ## [0.1.1] - 2026-12-20
 
 ### Changed

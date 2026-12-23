@@ -19,7 +19,8 @@ pub const Arg = predicates.Arg;
 pub const Diagnostic = struct {
     /// Byte offset in the source of a syntax or structure error.
     offset: u32 = 0,
-    /// The pattern and predicate name of a predicate error.
+    /// The pattern and predicate name of a predicate error. The name is a
+    /// slice of the source given to `initDiagnostic`.
     pattern: u32 = 0,
     predicate: []const u8 = "",
 };
@@ -84,9 +85,13 @@ pub const Query = struct {
         var failure: predicates.Failure = .{};
         while (done < count) : (done += 1) {
             patterns[done] = predicates.compilePattern(gpa, raw, @intCast(done), options.dialect, options.passthrough, &failure) catch |err| {
+                const start = c.ts_query_start_byte_for_pattern(raw, failure.pattern);
                 diagnostic.pattern = failure.pattern;
-                diagnostic.predicate = failure.name;
-                diagnostic.offset = c.ts_query_start_byte_for_pattern(raw, failure.pattern);
+                diagnostic.offset = start;
+                // The query and its strings go with this error; the source,
+                // which holds the name too, stays the caller's.
+                const at = std.mem.findPos(u8, source, start, failure.name) orelse unreachable; // unreachable: the runtime copied the name from the pattern's source
+                diagnostic.predicate = source[at..][0..failure.name.len];
                 return err;
             };
         }
