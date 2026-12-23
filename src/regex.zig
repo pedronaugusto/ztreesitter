@@ -184,9 +184,10 @@ const Parser = struct {
             };
             const bounds = q orelse break;
             if (ch != '{') p.pos += 1;
-            // A lazy or possessive suffix changes which match is found, not
-            // whether one is, so it is accepted and ignored.
-            if (p.dialect == .rust) _ = p.eat('?') or p.eat('+');
+            // A lazy suffix changes which match is found, not whether one is,
+            // so it is accepted and ignored. A `+` is a repetition of its own:
+            // the regex crate has no possessive ones.
+            if (p.dialect == .rust) _ = p.eat('?');
             node = try p.add(.{ .repeat = .{ .node = node, .min = bounds[0].?, .max = bounds[1] } });
         }
         return node;
@@ -1061,6 +1062,14 @@ test "rust dialect: a class opens with literal dashes, and `\\<` and `\\>` are w
     try expectMatch(.rust, "\\<foo\\>", "<foo>", true);
     try expectMatch(.rust, "\\<foo\\>", "afoo", false);
     try expectMatch(.rust, "^\\s$", "\n", true);
+}
+
+test "rust dialect: a `+` after a repetition repeats it" {
+    try expectMatch(.rust, "^a?+$", "aaa", true);
+    try expectMatch(.rust, "^a{2}+$", "aaaa", true);
+    try expectMatch(.rust, "^a{2}+$", "aaa", false);
+    try expectMatch(.rust, "^a*+$", "aaa", true);
+    try expectMatch(.rust, "^a{2}?+$", "aaaa", true);
 }
 
 test "a byte that is not UTF-8 is a code point of its own, and what follows it is read" {
