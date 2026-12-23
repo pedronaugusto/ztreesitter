@@ -1230,6 +1230,75 @@ test "layers: injections resolve over the wanted range, combined ones over the w
     try expect.equal(40, countLayers(&layers, "markdown_inline"));
 }
 
+/// JSON with `injections`, in Neovim's dialect, for its own.
+fn jsonInjecting(g: *const ts.Grammar, injections: []const u8) ts.Grammar {
+    var host = g.*;
+    host.queries = .{ .injections = .{ .dialect = .neovim, .text = injections } };
+    return host;
+}
+
+test "layers: each gsub! on a language's name reads what the one before it left" {
+    const json = try need("json");
+    const host = jsonInjecting(json,
+        \\((pair key: (string (string_content) @injection.language) value: (number) @injection.content)
+        \\  (#gsub! @injection.language "^%." "")
+        \\  (#gsub! @injection.language "^(%w+)%-.*$" "%1")
+        \\  (#gsub! @injection.language "^(.*)$" "%1%1"))
+    );
+    const names: Names = .{ .renames = &.{.{ "jsjs", "json" }} };
+    const text = "{\".js-x\": 12}";
+    var layers: ts.Layers = try .init(gpa, &host, &names.resolver, .{});
+    defer layers.deinit();
+    _ = try layers.update(io, .{ .slice = text }, .everything, .{});
+    try expect.equal(2, layers.all().len);
+    const r = layers.all()[1].ranges[0];
+    try std.testing.expectEqualStrings("12", text[r.start_byte..r.end_byte]);
+}
+
+test "layers: an update canceled in a gsub! says so, and the next one finishes the layers" {
+    const json = try need("json");
+    const host = jsonInjecting(json,
+        \\((pair key: (string (string_content) @injection.language) value: (number) @injection.content)
+        \\  (#gsub! @injection.language "^(.-)(.-)(.-)x" ""))
+    );
+    const Canceling = struct {
+        /// Checks made, and the one that finds the task canceled.
+        var checks: usize = 0;
+        var at: usize = 0;
+
+        fn check(_: ?*anyopaque) std.Io.Cancelable!void {
+            checks += 1;
+            if (checks == at) return error.Canceled;
+        }
+    };
+    var vtable = io.vtable.*;
+    vtable.checkCancel = Canceling.check;
+    const canceling: std.Io = .{ .userdata = io.userdata, .vtable = &vtable };
+    // Each three-way split of the name is tried: many thousands of steps.
+    const name: [60]u8 = @splat('a');
+    const names: Names = .{ .renames = &.{.{ &name, "json" }} };
+    const text = "{\"" ++ name ++ "\": 12}";
+    Canceling.checks = 0;
+    Canceling.at = 0;
+    {
+        var layers: ts.Layers = try .init(gpa, &host, &names.resolver, .{});
+        defer layers.deinit();
+        _ = try layers.update(canceling, .{ .slice = text }, .everything, .{});
+        try expect.equal(2, layers.all().len);
+    }
+    const total = Canceling.checks;
+    try std.testing.expect(total > 0);
+    for (1..total + 1) |at| {
+        Canceling.checks = 0;
+        Canceling.at = at;
+        var layers: ts.Layers = try .init(gpa, &host, &names.resolver, .{});
+        defer layers.deinit();
+        try expect.failure(error.Canceled, layers.update(canceling, .{ .slice = text }, .everything, .{}));
+        _ = try layers.update(canceling, .{ .slice = text }, .everything, .{});
+        try expect.equal(2, layers.all().len);
+    }
+}
+
 test "layers: a snapshot keeps its trees after the layers change" {
     const html = try need("html");
     _ = try need("javascript");

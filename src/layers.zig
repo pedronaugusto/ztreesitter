@@ -355,7 +355,7 @@ pub const Layers = struct {
             while (contents.next()) |node| try contentRanges(arena, &ranges, q, m.pattern, inj.content, node, input);
             if (ranges.items.len == 0) continue;
             if (!combined and !intersects(ranges.items, wanted)) continue;
-            const grammar = l.languageOf(io, input, q, inj, m, i) orelse continue;
+            const grammar = try l.languageOf(io, input, q, inj, m, i) orelse continue;
             if (combined) {
                 for (specs.items) |*s| {
                     if (s.combined == m.pattern and s.grammar == grammar) {
@@ -385,7 +385,7 @@ pub const Layers = struct {
     }
 
     /// The grammar a match injects, or null when there is none to parse.
-    fn languageOf(l: *Layers, io: std.Io, input: Input, q: *const Query, inj: *const Injections, m: query_mod.Match, i: usize) ?*const Grammar {
+    fn languageOf(l: *Layers, io: std.Io, input: Input, q: *const Query, inj: *const Injections, m: query_mod.Match, i: usize) error{Canceled}!?*const Grammar {
         const parent = l.list.items(.layer)[i];
         if (q.property(m.pattern, "injection.self", null) != null) return parent.grammar;
         if (q.property(m.pattern, "injection.parent", null) != null) {
@@ -393,21 +393,26 @@ pub const Layers = struct {
             for (l.list.items(.layer)[0..i]) |p| if (p.id == id) return p.grammar;
             return null;
         }
-        var buffer: [max_name]u8 = undefined;
-        var replaced: [max_name]u8 = undefined;
+        // The name as the last `gsub!` left it, and room for the next.
+        var buffers: [2][max_name]u8 = undefined;
         const name = if (q.property(m.pattern, "injection.language", null)) |p|
             p.value orelse return null
         else blk: {
             const capture = inj.language orelse return null;
             var nodes = m.nodes(capture);
             const node = nodes.next() orelse return null;
-            var text = nodeText(input, node, &buffer) orelse return null;
+            var text = nodeText(input, node, &buffers[0]) orelse return null;
+            var into: u1 = 1;
             for (q.directives(m.pattern)) |d| {
                 if (!std.mem.eql(u8, d.name, "gsub!") or d.args.len != 3) continue;
                 if (d.args[0] != .capture or d.args[0].capture != capture) continue;
                 if (d.args[1] != .string or d.args[2] != .string) continue;
                 const pattern = lua.Pattern.init(d.args[1].string) catch return null;
-                text = lua.gsub(io, text, pattern, d.args[2].string, &replaced) catch return null;
+                text = lua.gsub(io, text, pattern, d.args[2].string, &buffers[into]) catch |err| switch (err) {
+                    error.Canceled => |e| return e,
+                    error.TooManySteps, error.InvalidReplacement, error.NoSpaceLeft => return null,
+                };
+                into ^= 1;
             }
             break :blk text;
         };

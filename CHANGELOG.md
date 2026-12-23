@@ -17,6 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Several `gsub!` directives on one `@injection.language` each read what the one before left, and `Layers.update` canceled in one returns `error.Canceled`.
 - In tree-sitter's dialect `eq?` and `not-eq?` of two captures compare their nodes pair by pair and need as many of each, and their `any-` forms need one pair, as the Rust binding does.
 - `match?` reads a UTF-16 node whole, however long, a surrogate without its other half as U+FFFD, where it read what fit 16 KB and stopped at such a surrogate.
 - `Input.Reader.read` is given the point of `byte` for every read, a predicate's, a tag's and an injection's too, so a reader may find text by it alone.
