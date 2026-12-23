@@ -610,6 +610,26 @@ test "eq? and any-of? compare UTF-16 text with UTF-8 literals, astral code point
     try expect.equal(1, try countMatches(g, text, .utf16le, "((string) @s (#any-of? @s \"x\" \"\\\"k\\\"\"))"));
 }
 
+test "match? reads a UTF-16 text whole, past the predicate scratch" {
+    const g = try need("json");
+    // Longer in UTF-16, and in UTF-8, than the 16 KiB scratch.
+    const body: [20_000]u8 = @splat('a');
+    const utf8 = try gpa.print("[\"{s}z\"]", .{&body});
+    defer gpa.free(utf8);
+    const units = try gpa.alloc(u16, utf8.len);
+    defer gpa.free(units);
+    const n = try std.unicode.utf8ToUtf16Le(units, utf8);
+    // utf8ToUtf16Le stores each unit little-endian: these bytes are UTF-16LE.
+    const utf16 = std.mem.sliceAsBytes(units[0..n]);
+    for ([_]struct { usize, []const u8 }{
+        .{ 1, "((string) @s (#match? @s \"^[^z]*z\\\"$\"))" },
+        .{ 0, "((string) @s (#match? @s \"a$\"))" },
+    }) |case| {
+        try expect.equal(case[0], try countMatches(g, utf8, .utf8, case[1]));
+        try expect.equal(case[0], try countMatches(g, utf16, .utf16le, case[1]));
+    }
+}
+
 test "a field before a predicate is a syntax error at the field (libs/tree-sitter.patch)" {
     const g = try need("json");
     // Found by the query-source fuzz target: upstream wrote the field one

@@ -17,6 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `match?` reads a UTF-16 node whole, however long, a surrogate without its other half as U+FFFD, where it read what fit 16 KB and stopped at such a surrogate.
 - `Input.Reader.read` is given the point of `byte` for every read, a predicate's, a tag's and an injection's too, so a reader may find text by it alone.
 - A `match?` or `strip!` pattern compiles or is refused in bounded time and stack: an empty group repeated any number of times is the empty text, and groups and repetitions nest at most 250 deep, as in the `regex` crate.
 - `match?` reads the characters that follow a byte that is not UTF-8, as `strip!` does.

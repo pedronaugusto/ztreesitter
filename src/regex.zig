@@ -770,7 +770,8 @@ pub const Matcher = struct {
         m.prev = cp;
     }
 
-    fn push(m: *Matcher, cp: u21) void {
+    /// Feed one code point. For text that is not UTF-8, in place of `feed`.
+    pub fn push(m: *Matcher, cp: u21) void {
         if (m.pending) |p| m.step(p, cp);
         m.pending = cp;
     }

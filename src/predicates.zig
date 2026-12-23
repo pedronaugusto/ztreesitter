@@ -466,6 +466,77 @@ fn isLiteral(input: types.Input, n: Node, literal: []const u8, scratch: *Scratch
     return at.byte == end;
 }
 
+/// UTF-16 text fed to a matcher as it is read, in pieces of any length. A
+/// surrogate without its other half is U+FFFD, as `Tags.docText` reads it.
+const Utf16Feed = struct {
+    matcher: *regex.Matcher,
+    endian: std.lang.Endian,
+    /// The first byte of a code unit a piece ended inside.
+    half: ?u8 = null,
+    /// A high surrogate whose low one may follow.
+    high: ?u16 = null,
+
+    fn feed(f: *Utf16Feed, piece: []const u8) bool {
+        for (piece) |b| {
+            const first = f.half orelse {
+                f.half = b;
+                continue;
+            };
+            f.half = null;
+            const bytes: [2]u8 = .{ first, b };
+            f.unit(std.mem.readInt(u16, &bytes, f.endian));
+            if (f.matcher.matched) return false;
+        }
+        return true;
+    }
+
+    fn unit(f: *Utf16Feed, u: u16) void {
+        if (f.high) |high| {
+            f.high = null;
+            if (std.unicode.utf16IsLowSurrogate(u)) {
+                f.matcher.push(0x10000 + ((@as(u21, high) - 0xd800) << 10) + (u - 0xdc00));
+                return;
+            }
+            f.matcher.push(0xfffd);
+        }
+        if (std.unicode.utf16IsHighSurrogate(u)) {
+            f.high = u;
+        } else {
+            f.matcher.push(if (std.unicode.utf16IsLowSurrogate(u)) 0xfffd else u);
+        }
+    }
+
+    fn finish(f: *Utf16Feed) bool {
+        if (f.high != null) f.matcher.push(0xfffd);
+        return f.matcher.finish();
+    }
+};
+
+test "UTF-16 text reaches a matcher whole, in any pieces, a lone surrogate as U+FFFD" {
+    const gpa = std.testing.allocator;
+    const m = try gpa.create(regex.Matcher);
+    defer gpa.destroy(m);
+    @memset(std.mem.asBytes(&m.lists), 0);
+    const cases = [_]struct { []const u8, []const u16 }{
+        .{ "^a\u{1f600}b$", &.{ 'a', 0xd83d, 0xde00, 'b' } },
+        .{ "^a\u{fffd}b$", &.{ 'a', 0xd83d, 'b' } },
+        .{ "^a\u{fffd}b$", &.{ 'a', 0xde00, 'b' } },
+        .{ "^\u{fffd}\u{1f600}$", &.{ 0xd83d, 0xd83d, 0xde00 } },
+        .{ "^a\u{fffd}$", &.{ 'a', 0xd83d } },
+    };
+    for (cases) |case| for ([_]std.lang.Endian{ .little, .big }) |endian| for (1..4) |piece| {
+        var program = try regex.compile(gpa, case[0], .rust);
+        defer program.deinit(gpa);
+        var bytes: [8]u8 = undefined;
+        for (case[1], 0..) |u, i| std.mem.writeInt(u16, bytes[2 * i ..][0..2], u, endian);
+        m.start(&program);
+        var f: Utf16Feed = .{ .matcher = m, .endian = endian };
+        var pieces = std.mem.window(u8, bytes[0 .. 2 * case[1].len], piece, piece);
+        while (pieces.next()) |p| _ = f.feed(p);
+        try std.testing.expect(f.finish());
+    };
+}
+
 /// Why evaluating a match's predicates stops without an answer: a Lua
 /// pattern's search was canceled or ran past its step budget.
 pub const EvalError = lua.FindError;
@@ -479,17 +550,22 @@ fn holds(io: std.Io, f: *const Filter, n: Node, match: []const Capture, input: t
         .regex => |*program| {
             const m = &scratch.matcher;
             m.start(program);
-            if (input.encoding() == .utf8) {
-                input.chunks(startOf(n), n.endByte(), m, struct {
-                    fn feed(matcher: *regex.Matcher, chunk: []const u8) bool {
-                        matcher.feed(chunk);
-                        return !matcher.matched;
-                    }
-                }.feed);
-            } else {
-                m.feed(nodeText(input, n, &scratch.text, &scratch.other).bytes);
-            }
-            return m.finish();
+            const endian: std.lang.Endian = switch (input.encoding()) {
+                .utf8 => {
+                    input.chunks(startOf(n), n.endByte(), m, struct {
+                        fn feed(matcher: *regex.Matcher, chunk: []const u8) bool {
+                            matcher.feed(chunk);
+                            return !matcher.matched;
+                        }
+                    }.feed);
+                    return m.finish();
+                },
+                .utf16le => .little,
+                .utf16be => .big,
+            };
+            var units: Utf16Feed = .{ .matcher = m, .endian = endian };
+            input.chunks(startOf(n), n.endByte(), &units, Utf16Feed.feed);
+            return units.finish();
         },
         else => {},
     }
