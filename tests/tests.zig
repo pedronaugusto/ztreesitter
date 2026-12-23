@@ -195,6 +195,32 @@ test "a reader input parses the same tree as a slice" {
     try std.testing.expectEqualStrings(sa, sb);
 }
 
+test "an old tree of another language is parsed without: the text parses afresh" {
+    const json = try need("json");
+    const js = try need("javascript");
+    const text = "[1, 2]";
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var old = try parse(&parser, json, text);
+    defer old.deinit();
+    try parser.setLanguage(js.language());
+    var fresh = try parser.parse(io, .{ .slice = text }, null, .{});
+    defer fresh.deinit();
+    const want = try sexp(fresh.rootNode());
+    defer gpa.free(want);
+
+    var read = try parser.parse(io, .{ .slice = text }, &old, .{});
+    defer read.deinit();
+    const a = try sexp(read.rootNode());
+    defer gpa.free(a);
+    try std.testing.expectEqualStrings(want, a);
+    var sliced = try parser.parseSlice(text, &old);
+    defer sliced.deinit();
+    const b = try sexp(sliced.rootNode());
+    defer gpa.free(b);
+    try std.testing.expectEqualStrings(want, b);
+}
+
 test "a parse past its deadline pauses, then resumes to the same tree" {
     const g = try need("c");
     var parser: ts.Parser = .init();

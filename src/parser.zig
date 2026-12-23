@@ -70,7 +70,9 @@ pub const Parser = struct {
     };
 
     /// Parse `input`. With `old`, the edited tree of a previous version of
-    /// the text, unchanged parts are reused. A cancellation point on `io`.
+    /// the text, unchanged parts are reused; a tree of another language has
+    /// none to reuse, and the text is parsed afresh. A cancellation point on
+    /// `io`.
     pub fn parse(p: *Parser, io: std.Io, input: types.Input, old: ?*const tree.Tree, options: ParseOptions) ParseError!tree.Tree {
         if (c.ts_parser_language(p.raw) == null) return error.NoLanguage;
         var progress: Progress = .{ .io = io, .deadline = options.deadline };
@@ -81,19 +83,27 @@ pub const Parser = struct {
             .encoding = input.encoding().toC(),
             .decode = null,
         };
-        const result = c.ts_parser_parse_with_options(p.raw, if (old) |o| o.raw else null, raw_input, .{
+        const result = c.ts_parser_parse_with_options(p.raw, p.reusable(old), raw_input, .{
             .payload = &progress,
             .progress_callback = Progress.check,
         });
         if (result) |t| return .{ .raw = t };
-        return progress.stopped orelse unreachable; // the runtime only halts when asked to
+        return progress.stopped orelse unreachable; // unreachable: with a language, and an old tree of the same one, the runtime only halts when asked to
     }
 
-    /// Parse a contiguous UTF-8 text without cancellation or deadline.
+    /// Parse a contiguous UTF-8 text without cancellation or deadline. `old`
+    /// is as in `parse`.
     pub fn parseSlice(p: *Parser, text: []const u8, old: ?*const tree.Tree) error{NoLanguage}!tree.Tree {
         if (c.ts_parser_language(p.raw) == null) return error.NoLanguage;
-        const t = c.ts_parser_parse_string(p.raw, if (old) |o| o.raw else null, text.ptr, @intCast(text.len)) orelse unreachable;
+        const t = c.ts_parser_parse_string(p.raw, p.reusable(old), text.ptr, @intCast(text.len)) orelse unreachable; // unreachable: with a language, and an old tree of the same one, the runtime only halts when asked to
         return .{ .raw = t };
+    }
+
+    /// `old`, when it is of the parser's language: the runtime parses nothing
+    /// with an old tree of another.
+    fn reusable(p: *const Parser, old: ?*const tree.Tree) ?*const c.Tree {
+        const o = old orelse return null;
+        return if (c.ts_tree_language(o.raw) == c.ts_parser_language(p.raw)) o.raw else null;
     }
 };
 

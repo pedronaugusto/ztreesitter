@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `Parser.parse` and `Parser.parseSlice` parse afresh when the old tree is of another language than the parser's.
 - `Tags.init` refuses a pattern whose second `strip!` does not compile with `error.InvalidPattern`, and frees the first one's program once.
 - `QueryDiagnostic.predicate` is a slice of the source given to `Query.initDiagnostic`, valid as long as that source.
 
