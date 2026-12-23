@@ -549,6 +549,23 @@ test "a field before a predicate is a syntax error at the field (libs/tree-sitte
     try expect.equal(std.mem.find(u8, source, "key").?, diagnostic.offset);
 }
 
+test "a passed-through predicate is read with Query.predicates, one the dialect knows too" {
+    const g = try need("json");
+    const source = "((string) @s (#my-check? @s \"x\") (#match? @s \"\\\\p{L}\")) ((number) @n (#eq? @n \"1\"))";
+    var query = try ts.Query.init(gpa, g.language(), source, .{ .dialect = .tree_sitter, .passthrough = &.{ "my-check?", "match?" } });
+    defer query.deinit();
+    const passed = query.predicates(0);
+    try expect.equal(2, passed.len);
+    try std.testing.expectEqualStrings("my-check?", passed[0].name);
+    try expect.equal(2, passed[0].args.len);
+    try expect.equal(query.captureIndex("s").?, passed[0].args[0].capture);
+    try std.testing.expectEqualStrings("x", passed[0].args[1].string);
+    try std.testing.expectEqualStrings("match?", passed[1].name);
+    try std.testing.expectEqualStrings("\\p{L}", passed[1].args[1].string);
+    // One that is not listed is evaluated.
+    try expect.equal(0, query.predicates(1).len);
+}
+
 test "a predicate error names its predicate from the caller's source" {
     const g = try need("json");
     const cases = [_]struct { ts.Query.Error, []const u8, []const u8 }{

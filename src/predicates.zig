@@ -45,6 +45,12 @@ pub const Directive = struct {
     args: []const Arg,
 };
 
+/// A predicate left to the consumer to evaluate, its name with the `?`.
+pub const Predicate = struct {
+    name: []const u8,
+    args: []const Arg,
+};
+
 pub const Filter = struct {
     capture: u32,
     negate: bool = false,
@@ -70,6 +76,8 @@ pub const Pattern = struct {
     is: []Property = &.{},
     is_not: []Property = &.{},
     directives: []Directive = &.{},
+    /// The predicates the query's options pass through.
+    passed: []Predicate = &.{},
 };
 
 pub const CompileError = error{ UnsupportedPredicate, InvalidPredicate, InvalidPattern, OutOfMemory };
@@ -98,6 +106,7 @@ pub fn compilePattern(
     var is: std.ArrayList(Property) = .empty;
     var is_not: std.ArrayList(Property) = .empty;
     var directives: std.ArrayList(Directive) = .empty;
+    var passed: std.ArrayList(Predicate) = .empty;
     errdefer {
         for (filters.items) |*f| deinitFilter(gpa, f);
         filters.deinit(gpa);
@@ -106,6 +115,8 @@ pub fn compilePattern(
         is_not.deinit(gpa);
         for (directives.items) |d| gpa.free(d.args);
         directives.deinit(gpa);
+        for (passed.items) |p| gpa.free(p.args);
+        passed.deinit(gpa);
     }
 
     var args: std.ArrayList(Arg) = .empty;
@@ -133,6 +144,13 @@ pub fn compilePattern(
             }
             continue;
         }
+        const passes = for (passthrough) |pass| {
+            if (std.mem.eql(u8, pass, name)) break true;
+        } else false;
+        if (passes) {
+            try passed.append(gpa, .{ .name = name, .args = try gpa.dupe(Arg, args.items) });
+            continue;
+        }
         if (std.mem.eql(u8, name, "is?")) {
             try is.append(gpa, try property(args.items));
             continue;
@@ -145,10 +163,7 @@ pub fn compilePattern(
             try filters.append(gpa, f);
             continue;
         }
-        const allowed = for (passthrough) |pass| {
-            if (std.mem.eql(u8, pass, name)) break true;
-        } else false;
-        if (!allowed) return error.UnsupportedPredicate;
+        return error.UnsupportedPredicate;
     }
     if (start != steps.len) return error.InvalidPredicate;
 
@@ -158,6 +173,7 @@ pub fn compilePattern(
         .is = try is.toOwnedSlice(gpa),
         .is_not = try is_not.toOwnedSlice(gpa),
         .directives = try directives.toOwnedSlice(gpa),
+        .passed = try passed.toOwnedSlice(gpa),
     };
 }
 
@@ -169,6 +185,8 @@ pub fn deinitPattern(gpa: std.mem.Allocator, p: *Pattern) void {
     gpa.free(p.is_not);
     for (p.directives) |d| gpa.free(d.args);
     gpa.free(p.directives);
+    for (p.passed) |pass| gpa.free(pass.args);
+    gpa.free(p.passed);
     p.* = undefined;
 }
 

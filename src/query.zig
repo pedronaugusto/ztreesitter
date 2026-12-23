@@ -6,14 +6,15 @@ const seam = @import("seam.zig");
 const types = @import("types.zig");
 const node_mod = @import("node.zig");
 const language_mod = @import("language.zig");
-const predicates = @import("predicates.zig");
+const predicates_mod = @import("predicates.zig");
 
 const Node = node_mod.Node;
 
-pub const Capture = predicates.Capture;
-pub const Property = predicates.Property;
-pub const Directive = predicates.Directive;
-pub const Arg = predicates.Arg;
+pub const Capture = predicates_mod.Capture;
+pub const Property = predicates_mod.Property;
+pub const Directive = predicates_mod.Directive;
+pub const Predicate = predicates_mod.Predicate;
+pub const Arg = predicates_mod.Arg;
 
 /// Where and why `Query.init` failed.
 pub const Diagnostic = struct {
@@ -27,8 +28,9 @@ pub const Diagnostic = struct {
 
 pub const InitOptions = struct {
     dialect: language_mod.Dialect,
-    /// Predicate names (`foo?`) that are neither evaluated nor refused: the
-    /// consumer reads them with `Query.predicates`.
+    /// Predicate names (`foo?`) that are neither evaluated nor refused,
+    /// those the dialect knows included: the consumer reads them with
+    /// `Query.predicates`.
     passthrough: []const []const u8 = &.{},
 };
 
@@ -38,7 +40,7 @@ pub const Query = struct {
     raw: *c.Query,
     gpa: std.mem.Allocator,
     dialect: language_mod.Dialect,
-    patterns: []predicates.Pattern,
+    patterns: []predicates_mod.Pattern,
 
     pub const Error = error{
         Syntax,
@@ -76,15 +78,15 @@ pub const Query = struct {
         errdefer c.ts_query_delete(raw);
 
         const count = c.ts_query_pattern_count(raw);
-        const patterns = try gpa.alloc(predicates.Pattern, count);
+        const patterns = try gpa.alloc(predicates_mod.Pattern, count);
         var done: usize = 0;
         errdefer {
-            for (patterns[0..done]) |*p| predicates.deinitPattern(gpa, p);
+            for (patterns[0..done]) |*p| predicates_mod.deinitPattern(gpa, p);
             gpa.free(patterns);
         }
-        var failure: predicates.Failure = .{};
+        var failure: predicates_mod.Failure = .{};
         while (done < count) : (done += 1) {
-            patterns[done] = predicates.compilePattern(gpa, raw, @intCast(done), options.dialect, options.passthrough, &failure) catch |err| {
+            patterns[done] = predicates_mod.compilePattern(gpa, raw, @intCast(done), options.dialect, options.passthrough, &failure) catch |err| {
                 const start = c.ts_query_start_byte_for_pattern(raw, failure.pattern);
                 diagnostic.pattern = failure.pattern;
                 diagnostic.offset = start;
@@ -99,7 +101,7 @@ pub const Query = struct {
     }
 
     pub fn deinit(q: *Query) void {
-        for (q.patterns) |*p| predicates.deinitPattern(q.gpa, p);
+        for (q.patterns) |*p| predicates_mod.deinitPattern(q.gpa, p);
         q.gpa.free(q.patterns);
         c.ts_query_delete(q.raw);
         q.* = undefined;
@@ -179,6 +181,12 @@ pub const Query = struct {
         return q.patterns[pattern].directives;
     }
 
+    /// The predicates of a pattern that `InitOptions.passthrough` names, in
+    /// order. Its matches are not filtered by them.
+    pub fn predicates(q: *const Query, pattern: u32) []const Predicate {
+        return q.patterns[pattern].passed;
+    }
+
     /// Find a property by key, scoped to a capture or not.
     pub fn property(q: *const Query, pattern: u32, key: []const u8, capture: ?u32) ?Property {
         for (q.patterns[pattern].properties) |p| {
@@ -238,13 +246,13 @@ pub const Match = struct {
 pub const Cursor = struct {
     raw: *c.QueryCursor,
     gpa: std.mem.Allocator,
-    scratch: *predicates.Scratch,
+    scratch: *predicates_mod.Scratch,
     progress: Progress = .{},
     /// The runtime keeps a pointer to this for the length of an iteration.
     options: c.QueryCursorOptions = .{ .payload = null, .progress_callback = null },
 
     pub fn init(gpa: std.mem.Allocator) error{OutOfMemory}!Cursor {
-        const scratch = try gpa.create(predicates.Scratch);
+        const scratch = try gpa.create(predicates_mod.Scratch);
         // The matcher's sparse sets are read before they are written; give
         // them defined contents once.
         @memset(std.mem.asBytes(&scratch.matcher.lists), 0);
@@ -333,7 +341,7 @@ pub const Cursor = struct {
 /// step budget (`lua_pattern.step_budget`). A match whose search stops, over
 /// its budget or canceled, is dropped undecided, and a later call goes on
 /// with the next.
-pub const IterateError = error{ Canceled, Paused } || predicates.EvalError;
+pub const IterateError = error{ Canceled, Paused } || predicates_mod.EvalError;
 
 pub const Matches = struct {
     io: std.Io,
@@ -345,7 +353,7 @@ pub const Matches = struct {
         var raw: c.QueryMatch = undefined;
         while (c.ts_query_cursor_next_match(it.cursor.raw, &raw)) {
             const m = Match.fromC(raw);
-            if (try predicates.satisfies(it.io, it.query.patterns[m.pattern].filters, m.captures, it.input, it.query.dialect, it.cursor.scratch)) return m;
+            if (try predicates_mod.satisfies(it.io, it.query.patterns[m.pattern].filters, m.captures, it.input, it.query.dialect, it.cursor.scratch)) return m;
         }
         if (it.cursor.progress.take()) |err| return err;
         return null;
@@ -381,7 +389,7 @@ pub const Captures = struct {
         while (c.ts_query_cursor_next_capture(it.cursor.raw, &raw, &index)) {
             const m = Match.fromC(raw);
             if (it.passed != m.id) {
-                const passes = predicates.satisfies(it.io, it.query.patterns[m.pattern].filters, m.captures, it.input, it.query.dialect, it.cursor.scratch) catch |err| {
+                const passes = predicates_mod.satisfies(it.io, it.query.patterns[m.pattern].filters, m.captures, it.input, it.query.dialect, it.cursor.scratch) catch |err| {
                     // Undecided: dropped, so a later call goes on with the next match.
                     c.ts_query_cursor_remove_match(it.cursor.raw, m.id);
                     return err;

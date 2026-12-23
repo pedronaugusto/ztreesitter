@@ -189,7 +189,8 @@ language serves every layer of it, nesting stops at `max_depth` (8), and a
   allocator given to `Query.init`, which the query keeps.
 - **Unknown predicates are refused.** `Query.init` fails with
   `UnsupportedPredicate`, naming the predicate and pattern in a
-  `QueryDiagnostic`, unless the caller lists it as pass-through. `set!`,
+  `QueryDiagnostic`, unless the caller lists it as pass-through, which leaves
+  it unevaluated for the caller to read with `Query.predicates`. `set!`,
   `is?`, `is-not?` and the directives (`offset!`, `gsub!`, `strip!`, ...)
   are kept for the consumer.
 - **The allocator seam covers the runtime only.** `setAllocator` puts a Zig

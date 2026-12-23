@@ -47,6 +47,7 @@ pub const Capture = query.Capture;
 pub const Match = query.Match;
 pub const Property = query.Property;
 pub const Directive = query.Directive;
+pub const Predicate = query.Predicate;
 pub const CaptureEvent = query.CaptureEvent;
 pub const IterateError = query.IterateError;
 pub const Tags = tags.Tags;
