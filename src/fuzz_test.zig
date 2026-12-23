@@ -19,19 +19,19 @@ fn drawn(case: *shakedown.Case, alphabet: []const u8, max: usize) ![]u8 {
 
 const subject_alphabet = "aAb_1 .\n(é";
 
-const regex_alphabets = [_][]const u8{
-    // The regex crate's syntax.
-    "ab.^$|()[]-*+?{},0123\\AzbBdDwWsS?:i-msxuUR&~<>",
+const regex_alphabets: std.EnumArray(regex.Dialect, []const u8) = .init(.{
     // Vim's very-magic syntax.
-    "ab.^$|()[]-*+=@{},0123\\%<>cvVmM~&_fs:",
-};
+    .vim = "ab.^$|()[]-*+=@{},0123\\%<>cvVmM~&_fs:",
+    // The regex crate's syntax.
+    .rust = "ab.^$|()[]-*+?{},0123\\AzbBdDwWsS?:i-msxuUR&~<>",
+});
 
 /// A pattern either compiles or is refused, and a compiled one gives one
 /// answer however its subject is fed.
 fn regexAnswersOnce(_: void, case: *shakedown.Case) !void {
     const s = case.source;
     const dialect: regex.Dialect = if (shakedown.gen.boolean(s)) .rust else .vim;
-    const pattern = try drawn(case, regex_alphabets[@backingInt(dialect)], 24);
+    const pattern = try drawn(case, regex_alphabets.get(dialect), 24);
     const subject = try drawn(case, subject_alphabet, 64);
     case.note("{t} /{s}/ on \"{s}\"", .{ dialect, pattern, subject });
     var program = regex.compile(case.gpa, pattern, dialect) catch |err| switch (err) {
