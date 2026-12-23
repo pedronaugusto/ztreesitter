@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `Tags.init` refuses a pattern whose second `strip!` does not compile with `error.InvalidPattern`, and frees the first one's program once.
 - `QueryDiagnostic.predicate` is a slice of the source given to `Query.initDiagnostic`, valid as long as that source.
 
 ## [0.1.1] - 2026-12-20

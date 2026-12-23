@@ -522,6 +522,33 @@ test "tags: JavaScript docs selected by select-adjacent! and cleaned by strip!" 
     try std.testing.expectEqualStrings("Adds. */\nTwice.", w.buffered());
 }
 
+test "tags: a pattern's last strip! counts, and one that does not compile refuses the query" {
+    const g = try need("json");
+    const refused =
+        \\((pair key: (string) @doc value: (number) @name) @definition.pair
+        \\  (#strip! @doc "^//") (#strip! @doc "\\p{L}"))
+    ;
+    try expect.failure(error.InvalidPattern, ts.Tags.init(gpa, g.language(), .{ .dialect = .tree_sitter, .text = refused }, .{}));
+
+    const both =
+        \\((pair key: (string) @doc value: (number) @name) @definition.pair
+        \\  (#strip! @doc "a") (#strip! @doc "b"))
+    ;
+    var tags = try ts.Tags.init(gpa, g.language(), .{ .dialect = .tree_sitter, .text = both }, .{});
+    defer tags.deinit();
+    const source = "{\"abc\": 1}";
+    var out: std.ArrayList(ts.Tag) = .empty;
+    defer out.deinit(gpa);
+    var docs: std.ArrayList(ts.Range) = .empty;
+    defer docs.deinit(gpa);
+    try collectTags(g, &tags, source, &out, &docs);
+    try expect.equal(1, out.items.len);
+    var buffer: [16]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buffer);
+    try tags.docText(gpa, out.items[0], docs.items, .{ .slice = source }, &w);
+    try std.testing.expectEqualStrings("\"ac\"", w.buffered());
+}
+
 test "tags: (#is-not? local) drops names a locals query defines in scope, as far as scopes inherit" {
     const g = try need("python");
     const tags_query: ts.QueryText = .{ .dialect = .tree_sitter, .text =

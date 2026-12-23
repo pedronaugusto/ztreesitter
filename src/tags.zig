@@ -126,12 +126,11 @@ pub const Tags = struct {
                     if (d.args.len >= 2 and d.args[1] == .capture) p.adjacent = d.args[1].capture;
                 } else if (std.mem.eql(u8, d.name, "strip!")) {
                     if (d.args.len < 2 or d.args[1] != .string) return error.InvalidPredicate;
+                    // tags.rs compiles it with the `regex` crate. The last
+                    // one counts, and replaces another only once compiled.
+                    const program = try regex.compile(gpa, d.args[1].string, .rust);
                     if (p.strip) |*old| old.deinit(gpa);
-                    // tags.rs compiles it with the `regex` crate.
-                    p.strip = regex.compile(gpa, d.args[1].string, .rust) catch |err| switch (err) {
-                        error.OutOfMemory => |e| return e,
-                        error.InvalidPattern => return error.InvalidPattern,
-                    };
+                    p.strip = program;
                 }
             }
         }
