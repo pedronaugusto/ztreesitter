@@ -34,7 +34,7 @@ const highlights = zig.queries.highlights.?;
 var query: ts.Query = try .init(gpa, zig.language(), highlights.text, .{ .dialect = highlights.dialect });
 defer query.deinit();
 
-// A cursor is reusable and allocates nothing while matching.
+// A cursor is reusable, and evaluates predicates without allocating.
 var cursor: ts.QueryCursor = try .init(gpa);
 defer cursor.deinit();
 var captures = cursor.captures(io, &query, tree.rootNode(), .{ .slice = source }, .{});
@@ -182,11 +182,14 @@ language serves every layer of it, nesting stops at `max_depth` (8), and a
   `Query.init` takes one. Both regex syntaxes compile to one Pike VM, which
   reads text in chunks and runs in linear time; Lua patterns follow Lua 5.1's
   matcher.
-- **Matching allocates nothing, and is bounded.** A `QueryCursor` holds its
-  working memory (about 72 KB) from `init`. A Lua pattern backtracks, as in
-  Lua: its search is a cancellation point and stops with
-  `error.TooManySteps` past a step budget, dropping that match undecided. A query's predicates are compiled once, with the
-  allocator given to `Query.init`, which the query keeps.
+- **Evaluating predicates allocates nothing, and is bounded.** A
+  `QueryCursor` holds the working memory for it (about 72 KB) from `init`. A
+  Lua pattern backtracks, as in Lua: its search is a cancellation point and
+  stops with `error.TooManySteps` past a step budget, dropping that match
+  undecided. A query's predicates are compiled once, with the allocator given
+  to `Query.init`, which the query keeps. The runtime's own lists of matches
+  in progress grow as it matches, through the runtime's allocator, without a
+  limit until `QueryCursor.setMatchLimit` sets one.
 - **Unknown predicates are refused.** `Query.init` fails with
   `UnsupportedPredicate`, naming the predicate and pattern in a
   `QueryDiagnostic`, unless the caller lists it as pass-through, which leaves
@@ -215,7 +218,8 @@ language serves every layer of it, nesting stops at `max_depth` (8), and a
 - No highlighting or themes.
 - `lua-match?` and `contains?` read a node's text from a reader input
   through a 16 KB buffer, so on a longer node they see its first 16 KB.
-  `eq?` and `any-of?` compare whole texts, however long.
+  `eq?` and `any-of?` compare whole texts, and `match?` searches them,
+  however long.
 - Grammars outside the catalogue are compiled by the caller and passed in
   with `Language.fromC`.
 

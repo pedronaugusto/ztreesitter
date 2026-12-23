@@ -33,7 +33,7 @@ fn run(gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer) !void {
     var query: ts.Query = try .init(gpa, zig.language(), highlights.text, .{ .dialect = highlights.dialect });
     defer query.deinit();
 
-    // A cursor is reusable and allocates nothing while matching.
+    // A cursor is reusable, and evaluates predicates without allocating.
     var cursor: ts.QueryCursor = try .init(gpa);
     defer cursor.deinit();
     var captures = cursor.captures(io, &query, tree.rootNode(), .{ .slice = source }, .{});

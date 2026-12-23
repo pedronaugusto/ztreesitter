@@ -305,7 +305,7 @@ fn isKnown(name: []const u8, dialect: Dialect) bool {
 
 pub const scratch_size = 16 * 1024;
 
-/// Per-cursor working memory: nothing is allocated while matching.
+/// Per-cursor working memory: evaluating predicates allocates nothing.
 pub const Scratch = struct {
     matcher: regex.Matcher,
     text: [scratch_size]u8,

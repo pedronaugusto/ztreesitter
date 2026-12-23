@@ -242,7 +242,8 @@ pub const Match = struct {
 
 /// A query cursor: runs a query over a node. One thread at a time; reuse it
 /// for any number of queries and trees. Holds about 72 KB of working memory
-/// so that matching allocates nothing.
+/// so that evaluating predicates allocates nothing; the runtime's lists of
+/// matches in progress grow as it matches, up to `setMatchLimit`'s.
 pub const Cursor = struct {
     raw: *c.QueryCursor,
     gpa: std.mem.Allocator,
@@ -307,7 +308,9 @@ pub const Cursor = struct {
         return .{ .{ .row = start.row, .column = start.column }, .{ .row = end.row, .column = end.column } };
     }
 
-    /// Bound the matches in progress at once. Neovim and Helix use 256.
+    /// Bound the matches in progress at once, and with them the runtime's
+    /// memory; past it the earliest are dropped (`didExceedMatchLimit`). There
+    /// is no limit until one is set. Neovim and Helix use 256.
     pub fn setMatchLimit(cur: *Cursor, limit: u32) void {
         c.ts_query_cursor_set_match_limit(cur.raw, limit);
     }
