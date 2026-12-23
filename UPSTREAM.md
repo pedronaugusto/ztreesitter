@@ -2,7 +2,7 @@
 
 ## The runtime
 
-`libs/tree-sitter` is a copy of the tree-sitter runtime with one fix,
+`libs/tree-sitter` is a copy of the tree-sitter runtime with two changes,
 `libs/tree-sitter.patch` (below).
 
 | | |
@@ -26,7 +26,7 @@ needs wasmtime. The five entry points that exist only with it are excluded by
 name in `src/abi_check.zig`.
 
 Patched: `libs/tree-sitter.patch`, against `v0.27.1`
-(`10eb5ac119eec9cb4267a8e035066473983f5f3a`), one change:
+(`10eb5ac119eec9cb4267a8e035066473983f5f3a`), two changes:
 
 - `lib/src/query.c`, `ts_query__parse_pattern`, line 2886 at `v0.27.1`:
   for a field before a predicate, `(pair key: (#set! x))` on json, the
@@ -35,6 +35,14 @@ Patched: `libs/tree-sitter.patch`, against `v0.27.1`
   `TSQueryErrorSyntax` at the field name. Unchanged upstream at `master`
   `ad067fddf76a32c3071f8f3a31e8719d348e2737`. Test: "a field before a
   predicate is a syntax error at the field" in `tests/tests.zig`.
+- `lib/src/query.c`, `ts_query_cursor__advance`, line 4059, and
+  `ts_query_cursor_next_capture`, line 4867 at `v0.27.1`: when the progress
+  callback asks a query cursor to stop, upstream halts it as the end of the
+  tree does, discarding the matches in progress, so nothing can go on from
+  there. The patch returns with every state kept, and the next call goes on
+  from the same node, as a parser goes on after its callback stops it. Test:
+  "a query past its deadline pauses, then goes on to every match" in
+  `tests/tests.zig`.
 
 Not patched, but replaced at the build: every `strncmp` in `lib/src/lib.c` is
 `src/strncmp.c`'s (`-Dstrncmp=ztreesitter_strncmp`). Zig 0.17's own `strncmp`,

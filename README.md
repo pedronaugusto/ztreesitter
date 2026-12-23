@@ -152,7 +152,8 @@ is accepted.
 `Parser.parse` and the cursor iterators take a `std.Io`. They are
 cancellation points (`error.Canceled`), and a `deadline` stops them with
 `error.Paused`; calling again resumes where they stopped, which is how an
-editor parses in time slices. Nothing here starts a thread. Parsing many files
+editor parses in time slices (`QueryCursor.setDeadline` gives a paused
+iteration its next slice). Nothing here starts a thread. Parsing many files
 in parallel is an `Io.Group` with a parser and a cursor per task, sharing the
 languages and queries.
 
@@ -252,7 +253,7 @@ grammar built, through preflight's `bench` step.
 
 Two checks need the network and run on their own: `zig build check-vendor`
 compares `libs/tree-sitter` with the pinned upstream commit plus
-`libs/tree-sitter.patch` (one fix, described in UPSTREAM.md), and
+`libs/tree-sitter.patch` (two changes, described in UPSTREAM.md), and
 `zig build verify-mirror` compares each selected grammar's mirror with its
 repository at the catalogued commit (`-Dgrammars=all` for every one).
 

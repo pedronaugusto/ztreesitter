@@ -243,6 +243,86 @@ test "a parse past its deadline pauses, then resumes to the same tree" {
     try expect.equal(fresh.rootNode().descendantCount(), resumed.rootNode().descendantCount());
 }
 
+/// What a query over a long object finds, in order: each match's pattern and
+/// each capture's start.
+const Found = struct {
+    list: std.ArrayList(u32) = .empty,
+    pauses: usize = 0,
+
+    /// Every match, then every capture. With `past`, each iteration starts
+    /// past its deadline, and with `extend` loses it at its first pause.
+    fn collect(f: *Found, cursor: *ts.QueryCursor, query: *const ts.Query, root: ts.Node, text: []const u8, past: ?std.Io.Clock.Timestamp, extend: bool) !void {
+        const calls = 4 * text.len;
+        var matches = cursor.matches(io, query, root, .{ .slice = text }, .{ .deadline = past });
+        for (0..calls) |_| {
+            const next = matches.next() catch |err| {
+                try f.paused(cursor, err, extend);
+                continue;
+            };
+            const m = next orelse break;
+            try f.list.append(gpa, m.pattern);
+            for (m.captures) |cap| try f.list.append(gpa, cap.node.startByte());
+        } else return error.TestUnexpectedResult;
+        try std.testing.expect((try matches.next()) == null);
+
+        var captures = cursor.captures(io, query, root, .{ .slice = text }, .{ .deadline = past });
+        for (0..calls) |_| {
+            const next = captures.next() catch |err| {
+                try f.paused(cursor, err, extend);
+                continue;
+            };
+            const e = next orelse break;
+            try f.list.append(gpa, e.match.pattern);
+            try f.list.append(gpa, e.node().startByte());
+        } else return error.TestUnexpectedResult;
+    }
+
+    fn paused(f: *Found, cursor: *ts.QueryCursor, err: ts.IterateError, extend: bool) !void {
+        try expect.equal(error.Paused, err);
+        f.pauses += 1;
+        if (extend) cursor.setDeadline(null);
+    }
+};
+
+test "a query past its deadline pauses, then goes on to every match" {
+    const g = try need("json");
+    // Big enough that the runtime checks its progress callback many times.
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(gpa);
+    try text.append(gpa, '{');
+    for (0..2000) |i| try text.print(gpa, "\"k{d}\": [{d}], ", .{ i, i });
+    try text.appendSlice(gpa, "\"end\": null}");
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, text.items);
+    defer tree.deinit();
+    // The second pattern is in progress from the first pair to the last.
+    var query = try ts.Query.init(gpa, g.language(),
+        \\(pair key: (_) @key value: (array (number) @n))
+        \\(object . (pair) @first (pair value: (null) @end))
+    , .{ .dialect = .tree_sitter });
+    defer query.deinit();
+    var cursor = try ts.QueryCursor.init(gpa);
+    defer cursor.deinit();
+
+    var whole: Found = .{};
+    defer whole.list.deinit(gpa);
+    try whole.collect(&cursor, &query, tree.rootNode(), text.items, null, false);
+    try expect.equal(0, whole.pauses);
+    const past = std.Io.Clock.Timestamp.now(io, .awake);
+    var sliced: Found = .{};
+    defer sliced.list.deinit(gpa);
+    try sliced.collect(&cursor, &query, tree.rootNode(), text.items, past, false);
+    try std.testing.expect(sliced.pauses > 2);
+    try expect.equalSlices(u32, whole.list.items, sliced.list.items);
+    var extended: Found = .{};
+    defer extended.list.deinit(gpa);
+    try extended.collect(&cursor, &query, tree.rootNode(), text.items, past, true);
+    // Once for the matches and once for the captures.
+    try expect.equal(2, extended.pauses);
+    try expect.equalSlices(u32, whole.list.items, extended.list.items);
+}
+
 test "a canceled parse stops with error.Canceled" {
     const g = try need("c");
     var parser: ts.Parser = .init();

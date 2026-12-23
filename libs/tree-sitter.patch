@@ -19,3 +19,30 @@ diff --git a/lib/src/query.c b/lib/src/query.c
      // Add the field name to the first step of the pattern
      TSFieldId field_id = ts_language_field_id_for_name(
        self->language,
+@@ -4056,10 +4063,8 @@ static inline bool ts_query_cursor__advance(
+       if (self->query_options && self->query_options->progress_callback) {
+         self->query_state.current_byte_offset = ts_node_start_byte(ts_tree_cursor_current_node(&self->cursor));
+         if (self->query_options->progress_callback(&self->query_state)) {
+-          // Halt the same way reaching the end of the tree does. The next iteration
+-          // discards the in-progress states, so only finished matches are returned.
+-          self->halted = true;
+-          continue;
++          // Stop before this node with every state kept: the next call goes on from here.
++          return false;
+         }
+       }
+     }
+@@ -4863,10 +4868,11 @@ bool ts_query_cursor_next_capture(
+     }
+ 
+     // If there are no finished matches that are ready to be returned, then
+-    // continue finding more matches.
++    // continue finding more matches. A walk that found none without reaching
++    // its end was stopped by the progress callback.
+     if (
+       !ts_query_cursor__advance(self, true) &&
+-      self->finished_states.size == 0
++      (!self->halted || self->finished_states.size == 0)
+     ) return false;
+   }
+ }

@@ -6,8 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `QueryCursor.setDeadline` moves the deadline of the iteration under way.
+
 ### Fixed
 
+- A query iteration stopped by `error.Paused` or `error.Canceled` goes on from where it stopped, matches in progress kept, and then ends: the runtime no longer discards them when its progress callback stops it (`libs/tree-sitter.patch`).
 - `Parser.parse` and `Parser.parseSlice` parse afresh when the old tree is of another language than the parser's.
 - `Tags.init` refuses a pattern whose second `strip!` does not compile with `error.InvalidPattern`, and frees the first one's program once.
 - `QueryDiagnostic.predicate` is a slice of the source given to `Query.initDiagnostic`, valid as long as that source.

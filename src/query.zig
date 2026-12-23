@@ -293,9 +293,18 @@ pub const Cursor = struct {
     }
 
     pub const IterateOptions = struct {
-        /// Stop with `error.Paused` once this time has passed.
+        /// Stop with `error.Paused` once this time has passed. Calling
+        /// `next` again goes on from there, and stops again a bounded amount
+        /// of work later unless `setDeadline` moves the deadline.
         deadline: ?std.Io.Clock.Timestamp = null,
     };
+
+    /// The deadline of the iteration under way, from its next call: how a
+    /// paused one is given its next time slice, or with null all the time it
+    /// needs. A new iteration takes its own from its options.
+    pub fn setDeadline(cur: *Cursor, deadline: ?std.Io.Clock.Timestamp) void {
+        cur.progress.deadline = deadline;
+    }
 
     fn exec(cur: *Cursor, io: std.Io, query: *const Query, start: Node, options: IterateOptions) void {
         cur.progress = .{ .io = io, .deadline = options.deadline };
@@ -319,10 +328,11 @@ pub const Cursor = struct {
     }
 };
 
-/// `Canceled` and `Paused` stop an iteration, which a later call resumes
-/// after `Paused`. `TooManySteps`: a `lua-match?` search ran past its step
-/// budget (`lua_pattern.step_budget`); its match is dropped undecided, and a
-/// later call goes on with the next.
+/// `Canceled` and `Paused` stop an iteration where it is, and a later call
+/// goes on from there. `TooManySteps`: a `lua-match?` search ran past its
+/// step budget (`lua_pattern.step_budget`). A match whose search stops, over
+/// its budget or canceled, is dropped undecided, and a later call goes on
+/// with the next.
 pub const IterateError = error{ Canceled, Paused } || predicates.EvalError;
 
 pub const Matches = struct {
@@ -337,7 +347,7 @@ pub const Matches = struct {
             const m = Match.fromC(raw);
             if (try predicates.satisfies(it.io, it.query.patterns[m.pattern].filters, m.captures, it.input, it.query.dialect, it.cursor.scratch)) return m;
         }
-        if (it.cursor.progress.stopped) |err| return err;
+        if (it.cursor.progress.take()) |err| return err;
         return null;
     }
 };
@@ -384,7 +394,7 @@ pub const Captures = struct {
             }
             return .{ .match = m, .index = index };
         }
-        if (it.cursor.progress.stopped) |err| return err;
+        if (it.cursor.progress.take()) |err| return err;
         return null;
     }
 };
@@ -392,7 +402,15 @@ pub const Captures = struct {
 const Progress = struct {
     io: ?std.Io = null,
     deadline: ?std.Io.Clock.Timestamp = null,
+    /// Why `check` stopped the runtime, until `take` tells it.
     stopped: ?IterateError = null,
+
+    /// Why the runtime returned without a match, or null at the end of the
+    /// iteration. Told once: the next call goes on.
+    fn take(self: *Progress) ?IterateError {
+        defer self.stopped = null;
+        return self.stopped;
+    }
 
     fn check(state: *c.QueryCursorState) callconv(.c) bool {
         const self: *Progress = @ptrCast(@alignCast(state.payload.?)); // the runtime hands back the payload it was given: the cursor's own Progress
