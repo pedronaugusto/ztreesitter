@@ -247,11 +247,12 @@ locals scopes with and without `local.scope-inherits`, a deadline that pauses an
 parse, and the allocator seam's balance.
 
 Fuzz targets, as shakedown properties: any bytes parse, and parse to the same
-tree from a reader in any pieces; any query source compiles or is refused;
-`eq?` holds exactly for equal texts from a slice, a reader and UTF-16; a
-regular expression in either dialect compiles or is refused and answers the
-same fed in pieces; and matching never refuses a Lua pattern validation
-accepted, though it may stop at the step budget.
+tree from a reader in any pieces; any query source whose nesting fits
+the stack (see `Query.init`) compiles or is refused; `eq?` holds exactly for
+equal texts from a slice, a reader and UTF-16; a regular expression in either
+dialect compiles or is refused and answers the same fed in pieces; and matching
+never refuses a Lua pattern validation accepted, though it may stop at the step
+budget.
 
 `bench/throughput.zig` measures parse and parse-plus-tags throughput for each
 grammar built, through preflight's `bench` step.

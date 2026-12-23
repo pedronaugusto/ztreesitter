@@ -55,11 +55,20 @@ pub const Query = struct {
         OutOfMemory,
     };
 
+    /// Compile `source`, or refuse it with the error that says why.
+    ///
+    /// The runtime's query parser calls itself once for each level `source`
+    /// nests: parentheses, brackets and fields (`name:`) alike. It sets no
+    /// limit, so the calling thread's stack is the limit, and a source that
+    /// nests past it overflows the stack. A program that takes queries from
+    /// elsewhere bounds their length first, which bounds their nesting.
     pub fn init(gpa: std.mem.Allocator, lang: language_mod.Language, source: []const u8, options: InitOptions) Error!Query {
         var diagnostic: Diagnostic = .{};
         return initDiagnostic(gpa, lang, source, options, &diagnostic);
     }
 
+    /// `init`, saying in `diagnostic` where and why it failed. The same bound
+    /// on nesting holds.
     pub fn initDiagnostic(gpa: std.mem.Allocator, lang: language_mod.Language, source: []const u8, options: InitOptions, diagnostic: *Diagnostic) Error!Query {
         var offset: u32 = 0;
         var kind: c.QueryError = .None;
