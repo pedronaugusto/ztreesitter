@@ -610,6 +610,42 @@ test "eq? and any-of? compare UTF-16 text with UTF-8 literals, astral code point
     try expect.equal(1, try countMatches(g, text, .utf16le, "((string) @s (#any-of? @s \"x\" \"\\\"k\\\"\"))"));
 }
 
+test "a cursor's range that is empty or inverted matches nothing, whatever range it had" {
+    const g = try need("json");
+    const text = "[1, 2, 3]";
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, text);
+    defer tree.deinit();
+    var query = try ts.Query.init(gpa, g.language(), "(number) @n", .{ .dialect = .tree_sitter });
+    defer query.deinit();
+    const max = std.math.maxInt(u32);
+    const cases = [_]struct { u32, u32, usize }{
+        .{ 0, 5, 2 }, .{ 9, 7, 0 }, .{ 0, 5, 2 }, .{ 0, 0, 0 }, .{ 0, max, 3 }, .{ 4, 0, 0 }, .{ 4, 9, 2 },
+    };
+    const Setter = enum { bytes, points, containing_bytes, containing_points };
+    for ([_]Setter{ .bytes, .points, .containing_bytes, .containing_points }) |setter| {
+        var cursor = try ts.QueryCursor.init(gpa);
+        defer cursor.deinit();
+        for (cases) |case| {
+            const start, const end, const expected = case;
+            // One line: a column is a byte.
+            const from: ts.Point = .{ .column = start };
+            const to: ts.Point = if (end == max) .{ .row = max, .column = max } else .{ .column = end };
+            switch (setter) {
+                .bytes => cursor.setByteRange(start, end),
+                .points => cursor.setPointRange(from, to),
+                .containing_bytes => cursor.setContainingByteRange(start, end),
+                .containing_points => cursor.setContainingPointRange(from, to),
+            }
+            var count: usize = 0;
+            var matches = cursor.matches(io, &query, tree.rootNode(), .{ .slice = text }, .{});
+            while (try matches.next()) |_| count += 1;
+            try expect.equal(expected, count);
+        }
+    }
+}
+
 test "tree-sitter's eq? compares two captures' nodes pair by pair" {
     const g = try need("json");
     const pairs = "((object . (pair key: (_) @k value: (_) @v) . (pair key: (_) @k value: (_) @v)) ";

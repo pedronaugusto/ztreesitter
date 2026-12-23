@@ -265,22 +265,46 @@ pub const Cursor = struct {
         cur.* = undefined;
     }
 
-    /// Restrict matches to those intersecting this byte range.
+    /// Restrict matches to those intersecting the bytes `[start, end)`:
+    /// none, for a range that ends at 0 or before it starts. From 0 to the
+    /// largest `u32` lifts the restriction.
     pub fn setByteRange(cur: *Cursor, start: u32, end: u32) void {
-        _ = c.ts_query_cursor_set_byte_range(cur.raw, start, end);
+        const from, const to = byteRange(start, end);
+        if (!c.ts_query_cursor_set_byte_range(cur.raw, from, to)) unreachable; // unreachable: byteRange's is not inverted
     }
 
+    /// `setByteRange` by points.
     pub fn setPointRange(cur: *Cursor, start: types.Point, end: types.Point) void {
-        _ = c.ts_query_cursor_set_point_range(cur.raw, .{ .row = start.row, .column = start.column }, .{ .row = end.row, .column = end.column });
+        const from, const to = pointRange(start, end);
+        if (!c.ts_query_cursor_set_point_range(cur.raw, from, to)) unreachable; // unreachable: pointRange's is not inverted
     }
 
-    /// Restrict matches to those whose nodes contain this byte range.
+    /// Restrict matches to those whose nodes all lie within the bytes
+    /// `[start, end)`: none, for a range that ends at 0 or before it starts.
+    /// From 0 to the largest `u32` lifts the restriction.
     pub fn setContainingByteRange(cur: *Cursor, start: u32, end: u32) void {
-        _ = c.ts_query_cursor_set_containing_byte_range(cur.raw, start, end);
+        const from, const to = byteRange(start, end);
+        if (!c.ts_query_cursor_set_containing_byte_range(cur.raw, from, to)) unreachable; // unreachable: byteRange's is not inverted
     }
 
+    /// `setContainingByteRange` by points.
     pub fn setContainingPointRange(cur: *Cursor, start: types.Point, end: types.Point) void {
-        _ = c.ts_query_cursor_set_containing_point_range(cur.raw, .{ .row = start.row, .column = start.column }, .{ .row = end.row, .column = end.column });
+        const from, const to = pointRange(start, end);
+        if (!c.ts_query_cursor_set_containing_point_range(cur.raw, from, to)) unreachable; // unreachable: pointRange's is not inverted
+    }
+
+    /// The range as the runtime takes it. It keeps the range it has when
+    /// given an inverted one, and reads an end of 0 as no end: both are the
+    /// empty range past all text, which no node meets.
+    fn byteRange(start: u32, end: u32) [2]u32 {
+        if (end == 0 or start > end) return @splat(std.math.maxInt(u32));
+        return .{ start, end };
+    }
+
+    fn pointRange(start: types.Point, end: types.Point) [2]c.Point {
+        const past: c.Point = .{ .row = std.math.maxInt(u32), .column = std.math.maxInt(u32) };
+        if (end.order(.{}) == .eq or start.order(end) == .gt) return .{ past, past };
+        return .{ .{ .row = start.row, .column = start.column }, .{ .row = end.row, .column = end.column } };
     }
 
     /// Bound the matches in progress at once. Neovim and Helix use 256.

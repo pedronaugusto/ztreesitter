@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- A `QueryCursor` range that ends at 0 or before it starts matches nothing, in all four setters, where an end of 0 was no end and an inverted range left the one before it: from 0 to the largest `u32` lifts a range.
 - `Input.copy` and `Input.chunks` take a `Position`, a byte with its point, where they took a byte: `Range.start` gives a range's, and `Position.after` the one past text read.
 
 ### Added
