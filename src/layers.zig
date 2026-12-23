@@ -20,6 +20,7 @@ const parser_mod = @import("parser.zig");
 const language_mod = @import("language.zig");
 const query_mod = @import("query.zig");
 const node_mod = @import("node.zig");
+const cursor_mod = @import("cursor.zig");
 const lua = @import("lua_pattern.zig");
 
 const Range = types.Range;
@@ -30,6 +31,7 @@ const Tree = tree_mod.Tree;
 const Parser = parser_mod.Parser;
 const Query = query_mod.Query;
 const Node = node_mod.Node;
+const TreeCursor = cursor_mod.TreeCursor;
 
 /// Finds the grammar an injection names. Embedded in the caller's state,
 /// which `resolve` finds from the pointer it is given with `@fieldParentPtr`.
@@ -703,10 +705,15 @@ fn contentRanges(arena: std.mem.Allocator, out: *std.ArrayList(Range), q: *const
         if (range.start_byte < range.end_byte) try out.append(arena, range);
         return;
     }
-    // `get_node_ranges`: the gaps between named children.
+    // `get_node_ranges`: the gaps between named children, which a cursor
+    // walks in one pass.
+    var children: TreeCursor = .init(node);
+    defer children.deinit();
     var from = range;
-    for (0..node.namedChildCount()) |k| {
-        const child = node.namedChild(@intCast(k)) orelse continue;
+    var more = children.gotoFirstChild();
+    while (more) : (more = children.gotoNextSibling()) {
+        const child = children.node();
+        if (!child.isNamed()) continue;
         if (child.startByte() >= range.end_byte) break;
         if (child.startByte() > from.start_byte) {
             try out.append(arena, .{ .start_byte = from.start_byte, .start_point = from.start_point, .end_byte = child.startByte(), .end_point = child.startPoint() });

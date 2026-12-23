@@ -1314,6 +1314,21 @@ test "layers: a malformed offset! leaves the node's own range" {
     }
 }
 
+test "layers: a content node's ranges are the gaps between its named children" {
+    const json = try need("json");
+    const host = jsonInjecting(json, "((document (array) @injection.content) (#set! injection.language \"json\"))");
+    const names: Names = .{};
+    const text = "[1, null, [2, 3], \"a\", {}]";
+    var layers: ts.Layers = try .init(gpa, &host, &names.resolver, .{});
+    defer layers.deinit();
+    _ = try layers.update(io, .{ .slice = text }, .everything, .{});
+    try expect.equal(2, layers.all().len);
+    var buffer: [64]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buffer);
+    for (layers.all()[1].ranges) |r| try w.print("{s}|", .{text[r.start_byte..r.end_byte]});
+    try std.testing.expectEqualStrings("[|, |, |, |, |]|", w.buffered());
+}
+
 test "layers: an update canceled in a gsub! says so, and the next one finishes the layers" {
     const json = try need("json");
     const host = jsonInjecting(json,
