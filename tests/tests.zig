@@ -527,6 +527,77 @@ test "eq? compares whole texts from a reader, past the predicate scratch" {
     try expect.equal(0, try countMatches(g, differ, .utf8, literal));
 }
 
+/// A reader over `text` that finds it by point alone, as an editor that
+/// stores lines does.
+const Lines = struct {
+    reader: ts.Input.Reader = .{ .read = read },
+    text: []const u8,
+
+    fn read(reader: *const ts.Input.Reader, _: u32, point: ts.Point) []const u8 {
+        const self: *const Lines = @fieldParentPtr("reader", reader);
+        var lines = std.mem.splitScalar(u8, self.text, '\n');
+        for (0..point.row) |_| _ = lines.next() orelse return "";
+        const start = lines.index orelse return "";
+        _ = lines.next();
+        // The line with its newline.
+        const line = self.text[start .. lines.index orelse self.text.len];
+        return line[@min(point.column, line.len)..];
+    }
+};
+
+test "a reader may find text by point alone: predicates, tags and layers give it each byte's" {
+    const g = try need("json");
+    const text = "[\"first\",\n  \"second\",\n  [\"json\",\n   \"second\"],\n {\"json\": 12}]";
+    const lines: Lines = .{ .text = text };
+    const input: ts.Input = .{ .reader = &lines.reader };
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    try parser.setLanguage(g.language());
+    var tree = try parser.parse(io, input, null, .{});
+    defer tree.deinit();
+    var cursor = try ts.QueryCursor.init(gpa);
+    defer cursor.deinit();
+    const cases = [_]struct { usize, []const u8 }{
+        .{ 2, "((string) @s (#eq? @s \"\\\"second\\\"\"))" },
+        .{ 2, "((string) @s (#match? @s \"^.second\"))" },
+        .{ 2, "((string) @s (#lua-match? @s \"^.second\"))" },
+        // From the first line of the node to its last.
+        .{ 1, "((array (array) @a) (#match? @a \"^.*json[^:]*second..$\"))" },
+        .{ 1, "((document (array . (string) (string) @a (array (string) @b))) (#eq? @a @b))" },
+    };
+    for (cases) |case| {
+        var query = try ts.Query.init(gpa, g.language(), case[1], .{ .dialect = .neovim });
+        defer query.deinit();
+        var count: usize = 0;
+        var matches = cursor.matches(io, &query, tree.rootNode(), input, .{});
+        while (try matches.next()) |_| count += 1;
+        try expect.equal(case[0], count);
+    }
+
+    var tags = try ts.Tags.init(gpa, g.language(), .{ .dialect = .tree_sitter, .text = "((pair key: (string) @doc value: (number) @name) @definition.pair)" }, .{});
+    defer tags.deinit();
+    var out: std.ArrayList(ts.Tag) = .empty;
+    defer out.deinit(gpa);
+    var docs: std.ArrayList(ts.Range) = .empty;
+    defer docs.deinit(gpa);
+    try tags.collect(gpa, io, &cursor, tree.rootNode(), input, &out, &docs);
+    var buffer: [16]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buffer);
+    try tags.docText(gpa, out.items[0], docs.items, input, &w);
+    try std.testing.expectEqualStrings("\"json\"", w.buffered());
+
+    var host = g.*;
+    host.queries = .{ .injections = .{ .dialect = .neovim, .text =
+        \\(pair key: (string (string_content) @injection.language) value: (number) @injection.content)
+    } };
+    const names: Names = .{};
+    var layers: ts.Layers = try .init(gpa, &host, &names.resolver, .{});
+    defer layers.deinit();
+    _ = try layers.update(io, input, .everything, .{});
+    try expect.equal(2, layers.all().len);
+    try std.testing.expectEqualStrings("12", text[layers.all()[1].ranges[0].start_byte..layers.all()[1].ranges[0].end_byte]);
+}
+
 test "eq? and any-of? compare UTF-16 text with UTF-8 literals, astral code points too" {
     const g = try need("json");
     const utf8 = "{\"k\": \"h\u{e9}llo \u{1f600}\"}";

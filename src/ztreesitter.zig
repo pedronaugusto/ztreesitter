@@ -22,6 +22,7 @@ const tags = @import("tags.zig");
 const layers = @import("layers.zig");
 
 pub const Point = types.Point;
+pub const Position = types.Position;
 pub const Range = types.Range;
 pub const InputEdit = types.InputEdit;
 pub const Input = types.Input;

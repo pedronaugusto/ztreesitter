@@ -324,16 +324,13 @@ pub const Capture = extern struct {
 const Text = struct { bytes: []const u8, complete: bool };
 
 fn nodeText(input: types.Input, n: Node, buffer: []u8, spare: []u8) Text {
-    const start = n.startByte();
+    const start = startOf(n);
     const end = n.endByte();
     switch (input.encoding()) {
         .utf8 => {
-            if (input == .slice) {
-                const s = input.slice;
-                return .{ .bytes = s[@min(start, s.len)..@min(end, s.len)], .complete = true };
-            }
+            if (input == .slice) return .{ .bytes = n.text(input.slice), .complete = true };
             const got = input.copy(start, end, buffer);
-            return .{ .bytes = got, .complete = got.len == end - start };
+            return .{ .bytes = got, .complete = got.len == end - start.byte };
         },
         .utf16le, .utf16be => |e| {
             const raw = input.copy(start, end, spare);
@@ -355,9 +352,13 @@ fn nodeText(input: types.Input, n: Node, buffer: []u8, spare: []u8) Text {
                 _ = std.unicode.utf8Encode(cp, buffer[out..][0..len]) catch break false;
                 out += len;
             };
-            return .{ .bytes = buffer[0..out], .complete = transcoded and raw.len == end - start };
+            return .{ .bytes = buffer[0..out], .complete = transcoded and raw.len == end - start.byte };
         },
     }
+}
+
+fn startOf(n: Node) types.Position {
+    return .{ .byte = n.startByte(), .point = n.startPoint() };
 }
 
 fn kindIn(n: Node, kinds: []const []const u8) bool {
@@ -391,29 +392,30 @@ fn substring(haystack: []const u8, needles: []const []const u8, any: bool) bool 
 /// text goes in blocks of the scratch's size: a block of one node copied,
 /// the same span of the other compared with it as it is read.
 fn sameText(input: types.Input, a: Node, b: Node, scratch: *Scratch) bool {
-    const a_start = a.startByte();
-    const b_start = b.startByte();
-    const len = a.endByte() - a_start;
-    if (b.endByte() - b_start != len) return false;
+    var a_at = startOf(a);
+    var b_at = startOf(b);
+    const a_end = a.endByte();
+    const len = a_end - a_at.byte;
+    if (b.endByte() - b_at.byte != len) return false;
     if (input == .slice) {
         const s = input.slice;
-        if (a_start + len > s.len or b_start + len > s.len) return false;
-        return std.mem.eql(u8, s[a_start..][0..len], s[b_start..][0..len]);
+        if (a_at.byte + len > s.len or b_at.byte + len > s.len) return false;
+        return std.mem.eql(u8, s[a_at.byte..][0..len], s[b_at.byte..][0..len]);
     }
-    var done: u32 = 0;
-    while (done < len) {
-        const step: u32 = @intCast(@min(len - done, scratch_size));
-        const block = input.copy(a_start + done, a_start + done + step, &scratch.text);
+    const e = input.encoding();
+    while (a_at.byte < a_end) {
+        const block = input.copy(a_at, a_end, &scratch.text);
         // A reader that ends inside the node has no text to compare.
-        if (block.len != step) return false;
-        if (!sameBytes(input, b_start + done, block)) return false;
-        done += step;
+        if (block.len != @min(a_end - a_at.byte, scratch_size)) return false;
+        if (!sameBytes(input, b_at, block)) return false;
+        a_at = a_at.after(block, e);
+        b_at = b_at.after(block, e);
     }
     return true;
 }
 
-/// Whether the input holds `expected` from byte `start`.
-fn sameBytes(input: types.Input, start: u32, expected: []const u8) bool {
+/// Whether the input holds `expected` from `start`.
+fn sameBytes(input: types.Input, start: types.Position, expected: []const u8) bool {
     const Compare = struct {
         expected: []const u8,
         equal: bool = true,
@@ -428,7 +430,7 @@ fn sameBytes(input: types.Input, start: u32, expected: []const u8) bool {
         }
     };
     var cmp: Compare = .{ .expected = expected };
-    input.chunks(start, start + @as(u32, @intCast(expected.len)), &cmp, Compare.visit);
+    input.chunks(start, start.byte + @as(u32, @intCast(expected.len)), &cmp, Compare.visit);
     return cmp.equal and cmp.expected.len == 0;
 }
 
@@ -436,10 +438,10 @@ fn sameBytes(input: types.Input, start: u32, expected: []const u8) bool {
 /// UTF-8 text byte for byte as it is read; UTF-16 text against the literal
 /// encoded the same way, a scratch-sized block at a time.
 fn isLiteral(input: types.Input, n: Node, literal: []const u8, scratch: *Scratch) bool {
-    const start = n.startByte();
+    const start = startOf(n);
     const end = n.endByte();
     const e = input.encoding();
-    if (e == .utf8) return end - start == literal.len and sameBytes(input, start, literal);
+    if (e == .utf8) return end - start.byte == literal.len and sameBytes(input, start, literal);
     var points = (std.unicode.Utf8View.init(literal) catch return false).iterator();
     var at = start;
     var pending = points.nextCodepoint();
@@ -457,10 +459,11 @@ fn isLiteral(input: types.Input, n: Node, literal: []const u8, scratch: *Scratch
                 filled += 2;
             }
         }
-        if (filled > end - at or !sameBytes(input, at, scratch.other[0..filled])) return false;
-        at += @intCast(filled);
+        const block = scratch.other[0..filled];
+        if (filled > end - at.byte or !sameBytes(input, at, block)) return false;
+        at = at.after(block, e);
     }
-    return at == end;
+    return at.byte == end;
 }
 
 /// Why evaluating a match's predicates stops without an answer: a Lua
@@ -477,7 +480,7 @@ fn holds(io: std.Io, f: *const Filter, n: Node, match: []const Capture, input: t
             const m = &scratch.matcher;
             m.start(program);
             if (input.encoding() == .utf8) {
-                input.chunks(n.startByte(), n.endByte(), m, struct {
+                input.chunks(startOf(n), n.endByte(), m, struct {
                     fn feed(matcher: *regex.Matcher, chunk: []const u8) bool {
                         matcher.feed(chunk);
                         return !matcher.matched;

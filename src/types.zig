@@ -18,6 +18,36 @@ pub const Point = extern struct {
     }
 };
 
+/// Where text is read from: a byte, and its point.
+pub const Position = struct {
+    byte: u32 = 0,
+    point: Point = .{},
+
+    /// The position past `bytes`, the text that starts here in `encoding`
+    /// and ends between code units.
+    pub fn after(p: Position, bytes: []const u8, enc: Encoding) Position {
+        var point = p.point;
+        switch (enc) {
+            .utf8 => if (std.mem.findScalarLast(u8, bytes, '\n')) |last| {
+                point.row += @intCast(std.mem.countScalar(u8, bytes, '\n'));
+                point.column = @intCast(bytes.len - last - 1);
+            } else {
+                point.column += @intCast(bytes.len);
+            },
+            .utf16le, .utf16be => {
+                const newline: [2]u8 = if (enc == .utf16le) .{ '\n', 0 } else .{ 0, '\n' };
+                var at: usize = 0;
+                while (at + 2 <= bytes.len) : (at += 2) {
+                    point.column += 2;
+                    if (std.mem.eql(u8, bytes[at..][0..2], &newline)) point = .{ .row = point.row + 1 };
+                }
+                point.column += @intCast(bytes.len - at);
+            },
+        }
+        return .{ .byte = p.byte + @as(u32, @intCast(bytes.len)), .point = point };
+    }
+};
+
 /// A span of text in both byte offsets and points. Same layout as `TSRange`.
 pub const Range = extern struct {
     start_point: Point = .{},
@@ -30,6 +60,11 @@ pub const Range = extern struct {
         .end_point = .{ .row = std.math.maxInt(u32), .column = std.math.maxInt(u32) },
         .end_byte = std.math.maxInt(u32),
     };
+
+    /// Where the range starts.
+    pub fn start(r: Range) Position {
+        return .{ .byte = r.start_byte, .point = r.start_point };
+    }
 
     comptime {
         std.debug.assert(@sizeOf(Range) == @sizeOf(c.Range));
@@ -94,11 +129,12 @@ pub const Input = union(enum) {
         };
     }
 
-    /// Copy the bytes of `[start, end)` into `buffer`, returning how many fit.
-    pub fn copy(input: Input, start: u32, end: u32, buffer: []u8) []u8 {
+    /// Copy the bytes from `start` to the byte `end` into `buffer`,
+    /// returning those that fit.
+    pub fn copy(input: Input, start: Position, end: u32, buffer: []u8) []u8 {
         switch (input) {
             .slice => |s| {
-                const lo = @min(start, s.len);
+                const lo = @min(start.byte, s.len);
                 const hi = @min(end, s.len);
                 const n = @min(hi - lo, buffer.len);
                 @memcpy(buffer[0..n], s[lo..][0..n]);
@@ -107,36 +143,36 @@ pub const Input = union(enum) {
             .reader => |r| {
                 var filled: usize = 0;
                 var at = start;
-                while (at < end and filled < buffer.len) {
-                    const chunk = r.read(r, at, .{});
+                while (at.byte < end and filled < buffer.len) {
+                    const chunk = r.read(r, at.byte, at.point);
                     if (chunk.len == 0) break;
-                    const n = @min(chunk.len, end - at, buffer.len - filled);
+                    const n = @min(chunk.len, end - at.byte, buffer.len - filled);
                     @memcpy(buffer[filled..][0..n], chunk[0..n]);
                     filled += n;
-                    at += @intCast(n);
+                    at = at.after(chunk[0..n], r.encoding);
                 }
                 return buffer[0..filled];
             },
         }
     }
 
-    /// Visit the bytes of `[start, end)` chunk by chunk, without copying.
-    /// `visit` returns false to stop.
-    pub fn chunks(input: Input, start: u32, end: u32, context: anytype, comptime visit: fn (@TypeOf(context), []const u8) bool) void {
+    /// Visit the bytes from `start` to the byte `end` chunk by chunk, without
+    /// copying. `visit` returns false to stop.
+    pub fn chunks(input: Input, start: Position, end: u32, context: anytype, comptime visit: fn (@TypeOf(context), []const u8) bool) void {
         switch (input) {
             .slice => |s| {
-                const lo = @min(start, s.len);
+                const lo = @min(start.byte, s.len);
                 const hi = @min(end, s.len);
                 _ = visit(context, s[lo..hi]);
             },
             .reader => |r| {
                 var at = start;
-                while (at < end) {
-                    const chunk = r.read(r, at, .{});
+                while (at.byte < end) {
+                    const chunk = r.read(r, at.byte, at.point);
                     if (chunk.len == 0) return;
-                    const n: u32 = @intCast(@min(chunk.len, end - at));
+                    const n = @min(chunk.len, end - at.byte);
                     if (!visit(context, chunk[0..n])) return;
-                    at += n;
+                    at = at.after(chunk[0..n], r.encoding);
                 }
             },
         }
@@ -146,7 +182,7 @@ pub const Input = union(enum) {
 test "Input copies from a slice and from a reader alike" {
     const text = "hello, world";
     var buf: [32]u8 = undefined;
-    try std.testing.expectEqualStrings("world", (Input{ .slice = text }).copy(7, 12, &buf));
+    try std.testing.expectEqualStrings("world", (Input{ .slice = text }).copy(.{ .byte = 7 }, 12, &buf));
 
     const Pieces = struct {
         fn read(_: *const Input.Reader, byte: u32, _: Point) []const u8 {
@@ -157,6 +193,55 @@ test "Input copies from a slice and from a reader alike" {
     };
     const pieces: Input.Reader = .{ .read = Pieces.read };
     const reader: Input = .{ .reader = &pieces };
-    try std.testing.expectEqualStrings("lo, wor", reader.copy(3, 10, &buf));
-    try std.testing.expectEqualStrings("lo,", reader.copy(3, 10, buf[0..3]));
+    try std.testing.expectEqualStrings("lo, wor", reader.copy(.{ .byte = 3 }, 10, &buf));
+    try std.testing.expectEqualStrings("lo,", reader.copy(.{ .byte = 3 }, 10, buf[0..3]));
+}
+
+test "a reader is given each byte's point, across lines and in UTF-16" {
+    const text = "ab\n\ncd\u{10a}e\nf";
+    var units: [16]u16 = undefined;
+    const n = try std.unicode.utf8ToUtf16Le(&units, text);
+    // utf8ToUtf16Le stores each unit little-endian: these bytes are UTF-16LE.
+    const wide = std.mem.sliceAsBytes(units[0..n]);
+    const Lines = struct {
+        reader: Input.Reader,
+        text: []const u8,
+        /// The first position read that is not where `byte` is.
+        wrong: *?Position,
+
+        /// Two code units at a time.
+        fn read(reader: *const Input.Reader, byte: u32, point: Point) []const u8 {
+            const self: *const @This() = @fieldParentPtr("reader", reader);
+            const unit: usize = if (reader.encoding == .utf8) 1 else 2;
+            var want: Point = .{};
+            var at: usize = 0;
+            while (at < byte) : (at += unit) {
+                want.column += @intCast(unit);
+                // U+010A's low byte is a newline's, but it is none.
+                if (self.text[at] == '\n' and (unit == 1 or self.text[at + 1] == 0)) want = .{ .row = want.row + 1 };
+            }
+            if (want.order(point) != .eq and self.wrong.* == null) self.wrong.* = .{ .byte = byte, .point = point };
+            return self.text[@min(byte, self.text.len)..@min(self.text.len, byte + 2 * unit)];
+        }
+    };
+    for ([_]struct { []const u8, Encoding, Position }{
+        .{ text, .utf8, .{ .byte = 1, .point = .{ .column = 1 } } },
+        .{ wide, .utf16le, .{ .byte = 2, .point = .{ .column = 2 } } },
+    }) |form| {
+        var wrong: ?Position = null;
+        const lines: Lines = .{ .reader = .{ .read = Lines.read, .encoding = form[1] }, .text = form[0], .wrong = &wrong };
+        const input: Input = .{ .reader = &lines.reader };
+        const end: u32 = @intCast(form[0].len);
+        var buf: [32]u8 = undefined;
+        try std.testing.expectEqualStrings(form[0][form[2].byte..], input.copy(form[2], end, &buf));
+        var seen: usize = 0;
+        input.chunks(form[2], end, &seen, struct {
+            fn visit(count: *usize, chunk: []const u8) bool {
+                count.* += chunk.len;
+                return true;
+            }
+        }.visit);
+        try std.testing.expect(seen == end - form[2].byte);
+        try std.testing.expect(wrong == null);
+    }
 }

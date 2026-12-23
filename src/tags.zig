@@ -284,7 +284,7 @@ fn replacement(out: *[4]u8) u3 {
 fn readUtf8(gpa: std.mem.Allocator, input: types.Input, r: Range, out: *std.ArrayList(u8)) error{OutOfMemory}!void {
     const raw = try gpa.alloc(u8, r.end_byte - r.start_byte);
     defer gpa.free(raw);
-    const bytes = input.copy(r.start_byte, r.end_byte, raw);
+    const bytes = input.copy(r.start(), r.end_byte, raw);
     const endian: std.lang.Endian = switch (input.encoding()) {
         .utf8 => return out.appendSlice(gpa, bytes),
         .utf16le => .little,
@@ -336,7 +336,7 @@ const Scopes = struct {
                 if (r.end_byte - r.start_byte > max_name) continue;
                 const scope = s.innermost(r, s.list.items.len) orelse continue;
                 const text = try arena.alloc(u8, r.end_byte - r.start_byte);
-                try scope.definitions.append(arena, .{ .start = r.start_byte, .text = input.copy(r.start_byte, r.end_byte, text) });
+                try scope.definitions.append(arena, .{ .start = r.start_byte, .text = input.copy(r.start(), r.end_byte, text) });
             }
         };
     }
@@ -359,7 +359,7 @@ const Scopes = struct {
         if (s.list.items.len == 0) return false;
         if (name.end_byte - name.start_byte > max_name) return false;
         var buffer: [max_name]u8 = undefined;
-        const text = input.copy(name.start_byte, name.end_byte, &buffer);
+        const text = input.copy(name.start(), name.end_byte, &buffer);
         var i = s.list.items.len;
         while (i > 0) {
             i -= 1;

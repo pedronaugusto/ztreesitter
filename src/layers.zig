@@ -501,11 +501,10 @@ const max_name = 64;
 
 /// A node's text as UTF-8, if it fits `buffer`.
 fn nodeText(input: Input, node: Node, buffer: *[max_name]u8) ?[]const u8 {
-    const start = node.startByte();
-    const end = node.endByte();
-    if (end - start > max_name) return null;
+    const r = node.range();
+    if (r.end_byte - r.start_byte > max_name) return null;
     var raw: [max_name]u8 = undefined;
-    const bytes = input.copy(start, end, &raw);
+    const bytes = input.copy(r.start(), r.end_byte, &raw);
     switch (input.encoding()) {
         .utf8 => {
             @memcpy(buffer[0..bytes.len], bytes);
@@ -614,8 +613,8 @@ fn lineStart(input: Input, r: Range, row: u32) ?u32 {
     const unit: u32 = if (input.encoding() == .utf8) 1 else 2;
     var line = r.start_point.row;
     var buffer: [256]u8 = undefined;
-    var at = r.start_byte;
-    while (at < r.end_byte) {
+    var at = r.start();
+    while (at.byte < r.end_byte) {
         const bytes = input.copy(at, r.end_byte, &buffer);
         if (bytes.len < unit) return null;
         const usable = bytes.len - bytes.len % unit;
@@ -628,9 +627,9 @@ fn lineStart(input: Input, r: Range, row: u32) ?u32 {
             };
             if (!newline) continue;
             line += 1;
-            if (line == row) return at + @as(u32, @intCast(k)) + unit;
+            if (line == row) return at.byte + @as(u32, @intCast(k)) + unit;
         }
-        at += @intCast(usable);
+        at = at.after(bytes[0..usable], input.encoding());
     }
     return null;
 }
