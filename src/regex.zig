@@ -748,34 +748,35 @@ pub const Matcher = struct {
 
     /// Feed the next chunk of text. Chunks may split a code point.
     pub fn feed(m: *Matcher, chunk: []const u8) void {
-        var i: usize = 0;
-        while (i < chunk.len and !m.matched) {
-            if (m.carry_len == 0) {
-                const b = chunk[i];
-                if (b < 0x80) {
-                    m.push(b);
-                    i += 1;
-                    continue;
-                }
-            }
-            m.carry[m.carry_len] = chunk[i];
-            m.carry_len += 1;
-            i += 1;
-            const want = std.unicode.utf8ByteSequenceLength(m.carry[0]) catch {
-                // Not UTF-8: take the byte as a code point of its own.
-                m.push(m.carry[0]);
-                m.carry_len = 0;
+        for (chunk) |b| {
+            if (m.matched) return;
+            if (m.carry_len == 0 and b < 0x80) {
+                m.push(b);
                 continue;
-            };
-            if (m.carry_len < want) continue;
-            const cp = decodeUtf8(m.carry[0..want]) catch m.carry[0];
-            m.carry_len = 0;
-            m.push(cp);
+            }
+            m.carry[m.carry_len] = b;
+            m.carry_len += 1;
+            m.settle(false);
+        }
+    }
+
+    /// Push the code points the carried bytes hold, as `codePointAt` reads
+    /// them, leaving a sequence that more text may complete.
+    fn settle(m: *Matcher, at_end: bool) void {
+        while (m.carry_len > 0) {
+            const held = m.carry[0..m.carry_len];
+            const want = std.unicode.utf8ByteSequenceLength(held[0]) catch 1;
+            if (held.len < want and !at_end) return;
+            const at = codePointAt(held, 0);
+            m.push(at.cp);
+            std.mem.copyForwards(u8, held, held[at.len..]);
+            m.carry_len -= @intCast(at.len);
         }
     }
 
     /// End of text: true when the pattern matched somewhere.
     pub fn finish(m: *Matcher) bool {
+        m.settle(true);
         if (m.matched) return true;
         if (m.pending) |p| m.step(p, eof);
         if (m.matched) return true;
@@ -1030,6 +1031,15 @@ test "rust dialect: a class opens with literal dashes, and `\\<` and `\\>` are w
     try expectMatch(.rust, "\\<foo\\>", "<foo>", true);
     try expectMatch(.rust, "\\<foo\\>", "afoo", false);
     try expectMatch(.rust, "^\\s$", "\n", true);
+}
+
+test "a byte that is not UTF-8 is a code point of its own, and what follows it is read" {
+    try expectMatch(.rust, "cole", "\xE9cole", true);
+    try expectMatch(.rust, "^.cole$", "\xE9cole", true);
+    try expectMatch(.rust, "\"$", "\"caf\xE9\"", true);
+    try expectMatch(.rust, "^\\W.$", "\xF0\x9F", true);
+    try expectMatch(.rust, "λ$", "\xCEλ", true);
+    try expectMatch(.rust, "^a$", "a\xE9", false);
 }
 
 test "patterns outside the supported set are refused" {
