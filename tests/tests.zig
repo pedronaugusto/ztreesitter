@@ -1255,6 +1255,29 @@ test "layers: each gsub! on a language's name reads what the one before it left"
     try std.testing.expectEqualStrings("12", text[r.start_byte..r.end_byte]);
 }
 
+test "layers: a malformed offset! leaves the node's own range" {
+    const json = try need("json");
+    const cases = [_]struct { []const u8, []const u8 }{
+        .{ "0 x 0 0", "123" },
+        .{ "0 1 0 @injection.content", "123" },
+        .{ "0 1 0 0", "23" },
+        .{ "0 1", "23" },
+    };
+    for (cases) |case| {
+        const query = try gpa.print("((number) @injection.content (#set! injection.language \"json\") (#offset! @injection.content {s}))", .{case[0]});
+        defer gpa.free(query);
+        const host = jsonInjecting(json, query);
+        const names: Names = .{};
+        const text = "[123]";
+        var layers: ts.Layers = try .init(gpa, &host, &names.resolver, .{});
+        defer layers.deinit();
+        _ = try layers.update(io, .{ .slice = text }, .everything, .{});
+        try expect.equal(2, layers.all().len);
+        const r = layers.all()[1].ranges[0];
+        try std.testing.expectEqualStrings(case[1], text[r.start_byte..r.end_byte]);
+    }
+}
+
 test "layers: an update canceled in a gsub! says so, and the next one finishes the layers" {
     const json = try need("json");
     const host = jsonInjecting(json,

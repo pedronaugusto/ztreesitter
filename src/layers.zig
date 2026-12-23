@@ -531,8 +531,19 @@ fn nodeText(input: Input, node: Node, buffer: *[max_name]u8) ?[]const u8 {
     }
 }
 
-/// An `offset!` argument as a number, or null where it is none: a malformed offset
-/// leaves the node's range, as Neovim leaves it.
+/// An `offset!`'s rows and columns, the ones left out zero, or null where
+/// one is no number: a malformed offset leaves the node's range, as Neovim
+/// leaves it.
+fn offsetDelta(args: []const query_mod.Arg) ?[4]i64 {
+    var delta: [4]i64 = @splat(0);
+    for (args[0..@min(args.len, delta.len)], 0..) |arg, k| {
+        if (arg != .string) return null;
+        delta[k] = offsetArg(arg.string) orelse return null;
+    }
+    return delta;
+}
+
+/// An `offset!` argument as a number, or null where it is none.
 fn offsetArg(text: []const u8) ?i64 {
     const negative = std.mem.startsWith(u8, text, "-");
     const digits = if (negative) text[1..] else text;
@@ -550,11 +561,7 @@ fn contentRanges(arena: std.mem.Allocator, out: *std.ArrayList(Range), q: *const
     for (q.directives(pattern)) |d| {
         if (!std.mem.eql(u8, d.name, "offset!") or d.args.len < 2) continue;
         if (d.args[0] != .capture or d.args[0].capture != capture) continue;
-        var delta: [4]i64 = @splat(0);
-        for (d.args[1..@min(d.args.len, 5)], &delta) |arg, *v| {
-            if (arg != .string) return;
-            v.* = offsetArg(arg.string) orelse return;
-        }
+        const delta = offsetDelta(d.args[1..]) orelse continue;
         // Neovim keeps the node's range when the offset would invert it.
         range = offsetRange(input, range, delta) orelse range;
     }
