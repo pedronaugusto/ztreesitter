@@ -535,9 +535,10 @@ pub fn compile(gpa: std.mem.Allocator, pattern: []const u8, dialect: Dialect) Er
     try compiler.compile(root);
     _ = try compiler.emit(.match);
 
-    const classes = try parser.classes.toOwnedSlice(gpa);
-    errdefer gpa.free(classes);
-    return .{ .insts = try compiler.insts.toOwnedSlice(gpa), .classes = classes, .ignore_case = parser.ignore_case };
+    const insts = try compiler.insts.toOwnedSlice(gpa);
+    errdefer gpa.free(insts);
+    // Last: until it succeeds the classes, and their ranges, are the parser's.
+    return .{ .insts = insts, .classes = try parser.classes.toOwnedSlice(gpa), .ignore_case = parser.ignore_case };
 }
 
 // ---------------------------------------------------------------------------
@@ -990,6 +991,15 @@ test "patterns outside the supported set are refused" {
     }) |case| {
         try expect.failure(error.InvalidPattern, compile(gpa, case[1], case[0]));
     }
+}
+
+fn compileOnce(gpa: std.mem.Allocator, pattern: []const u8, dialect: Dialect) !void {
+    var p = try compile(gpa, pattern, dialect);
+    p.deinit(gpa);
+}
+
+test "compiling frees everything it took when memory runs out" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileOnce, .{ "^([a-z]|\\d+|x){2,3}\\s[^0-9]$", Dialect.rust });
 }
 
 test "find gives leftmost-first spans, and replaceAll replaces as the regex crate" {

@@ -140,7 +140,8 @@ pub fn compilePattern(
             if (std.mem.eql(u8, name, "set!")) {
                 try properties.append(gpa, try property(args.items));
             } else {
-                try directives.append(gpa, .{ .name = name, .args = try gpa.dupe(Arg, args.items) });
+                try directives.ensureUnusedCapacity(gpa, 1);
+                directives.appendAssumeCapacity(.{ .name = name, .args = try gpa.dupe(Arg, args.items) });
             }
             continue;
         }
@@ -148,7 +149,8 @@ pub fn compilePattern(
             if (std.mem.eql(u8, pass, name)) break true;
         } else false;
         if (passes) {
-            try passed.append(gpa, .{ .name = name, .args = try gpa.dupe(Arg, args.items) });
+            try passed.ensureUnusedCapacity(gpa, 1);
+            passed.appendAssumeCapacity(.{ .name = name, .args = try gpa.dupe(Arg, args.items) });
             continue;
         }
         if (std.mem.eql(u8, name, "is?")) {
@@ -159,22 +161,25 @@ pub fn compilePattern(
             try is_not.append(gpa, try property(args.items));
             continue;
         }
+        try filters.ensureUnusedCapacity(gpa, 1);
         if (try filter(gpa, name, args.items, dialect)) |f| {
-            try filters.append(gpa, f);
+            filters.appendAssumeCapacity(f);
             continue;
         }
         return error.UnsupportedPredicate;
     }
     if (start != steps.len) return error.InvalidPredicate;
 
-    return .{
-        .filters = try filters.toOwnedSlice(gpa),
-        .properties = try properties.toOwnedSlice(gpa),
-        .is = try is.toOwnedSlice(gpa),
-        .is_not = try is_not.toOwnedSlice(gpa),
-        .directives = try directives.toOwnedSlice(gpa),
-        .passed = try passed.toOwnedSlice(gpa),
-    };
+    // Each list's items are the list's until the pattern owns them.
+    var owned: Pattern = .{};
+    errdefer deinitPattern(gpa, &owned);
+    owned.filters = try filters.toOwnedSlice(gpa);
+    owned.properties = try properties.toOwnedSlice(gpa);
+    owned.is = try is.toOwnedSlice(gpa);
+    owned.is_not = try is_not.toOwnedSlice(gpa);
+    owned.directives = try directives.toOwnedSlice(gpa);
+    owned.passed = try passed.toOwnedSlice(gpa);
+    return owned;
 }
 
 pub fn deinitPattern(gpa: std.mem.Allocator, p: *Pattern) void {

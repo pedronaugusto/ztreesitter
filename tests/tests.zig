@@ -566,6 +566,21 @@ test "a passed-through predicate is read with Query.predicates, one the dialect 
     try expect.equal(0, query.predicates(1).len);
 }
 
+fn compileQueryOnce(allocator: std.mem.Allocator, lang: ts.Language, source: []const u8) !void {
+    var query = try ts.Query.init(allocator, lang, source, .{ .dialect = .tree_sitter, .passthrough = &.{"my-check?"} });
+    query.deinit();
+}
+
+test "compiling a query frees everything it took when memory runs out" {
+    const g = try need("json");
+    const source =
+        \\((string) @s (#set! kind text) (#is? a) (#is-not? b) (#offset! @s 0 1 0 -1) (#my-check? @s "x")
+        \\  (#eq? @s "a") (#any-of? @s "a" "b") (#match? @s "^[a-z]\\d"))
+        \\((number) @n (#match? @n "[0-9]"))
+    ;
+    try std.testing.checkAllAllocationFailures(gpa, compileQueryOnce, .{ g.language(), source });
+}
+
 test "a predicate error names its predicate from the caller's source" {
     const g = try need("json");
     const cases = [_]struct { ts.Query.Error, []const u8, []const u8 }{

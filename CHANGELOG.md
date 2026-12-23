@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `Query.init` frees everything it took when it returns `error.OutOfMemory`.
 - A name in the query options' `passthrough` is neither evaluated nor refused, one the dialect knows (`match?`) too.
 - A query iteration stopped by `error.Paused` or `error.Canceled` goes on from where it stopped, matches in progress kept, and then ends: the runtime no longer discards them when its progress callback stops it (`libs/tree-sitter.patch`).
 - `Parser.parse` and `Parser.parseSlice` parse afresh when the old tree is of another language than the parser's.
