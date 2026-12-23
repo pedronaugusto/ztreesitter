@@ -10,6 +10,8 @@
 //! - `.tree_sitter` follows the Rust binding (`lib/binding_rust/lib.rs`):
 //!   every node must satisfy the predicate (or any node, with `any-`), so a
 //!   capture with no nodes satisfies everything but an `any-` predicate.
+//!   `eq?` of two captures compares their nodes pair by pair: every pair,
+//!   and as many nodes of each, or any pair, with `any-`.
 
 const std = @import("std");
 const c = @import("c.zig");
@@ -593,6 +595,31 @@ pub fn satisfies(io: std.Io, filters: []const Filter, match: []const Capture, in
     return true;
 }
 
+/// `eq?` of two captures in `.tree_sitter`: the first node of one with the
+/// first of the other, and so on.
+fn pairwise(f: *const Filter, match: []const Capture, input: types.Input, scratch: *Scratch) bool {
+    var i: usize = 0;
+    var j: usize = 0;
+    while (true) {
+        const a = nextOf(match, &i, f.capture);
+        const b = nextOf(match, &j, f.test_.eq_capture);
+        if (a == null or b == null) return !f.any and a == null and b == null;
+        const r = sameText(input, a.?, b.?, scratch) != f.negate;
+        if (f.any and r) return true;
+        if (!f.any and !r) return false;
+    }
+}
+
+/// The next node of `capture` in `match` from `at`, moved past it.
+fn nextOf(match: []const Capture, at: *usize, capture: u32) ?Node {
+    while (at.* < match.len) {
+        const cap = match[at.*];
+        at.* += 1;
+        if (cap.index == capture) return cap.node;
+    }
+    return null;
+}
+
 fn satisfiesOne(io: std.Io, f: *const Filter, match: []const Capture, input: types.Input, dialect: Dialect, scratch: *Scratch) EvalError!bool {
     // `any-of?`, `has-ancestor?` and `has-parent?` hold when any node does,
     // in Neovim; `contains?` folds `any` into its strings.
@@ -633,6 +660,7 @@ fn satisfiesOne(io: std.Io, f: *const Filter, match: []const Capture, input: typ
             return result != f.negate;
         },
         .tree_sitter => {
+            if (f.test_ == .eq_capture) return pairwise(f, match, input, scratch);
             // nodes.all(test == positive), or nodes.any(...) with `any-`.
             for (match) |cap| {
                 if (cap.index != f.capture) continue;

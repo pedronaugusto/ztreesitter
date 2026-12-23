@@ -610,6 +610,27 @@ test "eq? and any-of? compare UTF-16 text with UTF-8 literals, astral code point
     try expect.equal(1, try countMatches(g, text, .utf16le, "((string) @s (#any-of? @s \"x\" \"\\\"k\\\"\"))"));
 }
 
+test "tree-sitter's eq? compares two captures' nodes pair by pair" {
+    const g = try need("json");
+    const pairs = "((object . (pair key: (_) @k value: (_) @v) . (pair key: (_) @k value: (_) @v)) ";
+    const equal = "{\"a\": \"a\", \"b\": \"b\"}";
+    const half = "{\"a\": \"a\", \"b\": \"c\"}";
+    const none = "{\"a\": \"b\", \"b\": \"a\"}";
+    const cases = [_]struct { usize, []const u8, []const u8 }{
+        .{ 1, equal, pairs ++ "(#eq? @k @v))" },
+        .{ 0, half, pairs ++ "(#eq? @k @v))" },
+        .{ 1, half, pairs ++ "(#any-eq? @k @v))" },
+        .{ 0, none, pairs ++ "(#any-eq? @k @v))" },
+        .{ 0, half, pairs ++ "(#not-eq? @k @v))" },
+        .{ 1, none, pairs ++ "(#not-eq? @k @v))" },
+        // A capture with no node to pair fails both.
+        .{ 0, "[1]", "((array . (number) @a (string)? @b) (#not-eq? @a @b))" },
+        .{ 0, "[1]", "((array . (number) @a (string)? @b) (#eq? @a @b))" },
+        .{ 1, "[1, \"1\"]", "((array . (number) @a . (string) @b) (#not-eq? @a @b))" },
+    };
+    for (cases) |case| try expect.equal(case[0], try countMatches(g, case[1], .utf8, case[2]));
+}
+
 test "match? reads a UTF-16 text whole, past the predicate scratch" {
     const g = try need("json");
     // Longer in UTF-16, and in UTF-8, than the 16 KiB scratch.
