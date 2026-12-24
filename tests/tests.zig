@@ -1373,6 +1373,32 @@ test "layers: a malformed offset! leaves the node's own range" {
     }
 }
 
+test "layers: an offset! counts its columns in code units, two bytes each in UTF-16" {
+    const json = try need("json");
+    const cases = [_]struct { []const u8, []const u8 }{
+        .{ "0 1 0 0", "2\x003\x00" },
+        .{ "0 1 0 -1", "2\x00" },
+        .{ "0 -1 0 1", "[\x001\x002\x003\x00]\x00" },
+        // One past what any column holds leaves the node's own range.
+        .{ "0 9223372036854775807 0 0", "1\x002\x003\x00" },
+    };
+    for (cases) |case| {
+        const query = try gpa.print("((number) @injection.content (#set! injection.language \"json\") (#offset! @injection.content {s}))", .{case[0]});
+        defer gpa.free(query);
+        const host = jsonInjecting(json, query);
+        const names: Names = .{};
+        const text = "[\x001\x002\x003\x00]\x00";
+        const chunks: Chunks = .init(text, .utf16le);
+        var layers: ts.Layers = try .init(gpa, &host, &names.resolver, .{});
+        defer layers.deinit();
+        _ = try layers.update(io, .{ .reader = &chunks.reader }, .everything, .{});
+        try expect.equal(2, layers.all().len);
+        const r = layers.all()[1].ranges[0];
+        try expect.equal(r.start_byte, r.start_point.column);
+        try std.testing.expectEqualStrings(case[1], text[r.start_byte..r.end_byte]);
+    }
+}
+
 test "layers: a content node's ranges are the gaps between its named children" {
     const json = try need("json");
     const host = jsonInjecting(json, "((document (array) @injection.content) (#set! injection.language \"json\"))");

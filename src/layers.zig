@@ -718,14 +718,16 @@ fn contentRanges(arena: std.mem.Allocator, out: *std.ArrayList(Range), q: *const
 
 /// `offset!`'s rows and columns applied to `r`, with the bytes found in
 /// the text; null when the result is inverted or leaves the node's lines.
+/// The query counts columns in code units, a point in bytes.
 fn offsetRange(input: Input, r: Range, delta: [4]i64) ?Range {
+    const unit: i64 = if (input.encoding() == .utf8) 1 else 2;
     const start: Point = .{
-        .row = std.math.cast(u32, @as(i64, r.start_point.row) + delta[0]) orelse return null,
-        .column = std.math.cast(u32, @as(i64, r.start_point.column) + delta[1]) orelse return null,
+        .row = moved(r.start_point.row, delta[0], 1) orelse return null,
+        .column = moved(r.start_point.column, delta[1], unit) orelse return null,
     };
     const end: Point = .{
-        .row = std.math.cast(u32, @as(i64, r.end_point.row) + delta[2]) orelse return null,
-        .column = std.math.cast(u32, @as(i64, r.end_point.column) + delta[3]) orelse return null,
+        .row = moved(r.end_point.row, delta[2], 1) orelse return null,
+        .column = moved(r.end_point.column, delta[3], unit) orelse return null,
     };
     if (start.order(end) == .gt) return null;
     return .{
@@ -734,6 +736,12 @@ fn offsetRange(input: Input, r: Range, delta: [4]i64) ?Range {
         .start_byte = byteAt(input, r, start) orelse return null,
         .end_byte = byteAt(input, r, end) orelse return null,
     };
+}
+
+/// `from` moved by `delta` units of `unit`, or null where no `u32` holds it.
+fn moved(from: u32, delta: i64, unit: i64) ?u32 {
+    const by = std.math.mul(i64, delta, unit) catch return null;
+    return std.math.cast(u32, std.math.add(i64, from, by) catch return null);
 }
 
 /// The byte at `p`, a point on one of `r`'s lines: columns are bytes, so
