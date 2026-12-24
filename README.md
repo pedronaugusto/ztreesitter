@@ -220,6 +220,8 @@ language serves every layer of it, nesting stops at `max_depth` (8), and a
   through a 16 KB buffer, so on a longer node they see its first 16 KB.
   `eq?` and `any-of?` compare whole texts, and `match?` searches them,
   however long.
+- In `match?` and `strip!` patterns `\w`, `\d`, `\s`, `\b` and ignoring case
+  are ASCII, where the `regex` crate's are Unicode: `(?i)é` does not match `É`.
 - Grammars outside the catalogue are compiled by the caller and passed in
   with `Language.fromC`.
 

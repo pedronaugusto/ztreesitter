@@ -18,7 +18,9 @@
 //! lookaround (Vim's `@=`, `@!`), back-references, Vim's `\%`, `\_` and
 //! file-name (`\f`) atoms and `~`, classes nested or combined (`[a&&b]`), and
 //! Unicode classes. `\w`, `\d` and `\s` are ASCII in both dialects, as they
-//! are in Vim, whose `\s` is a space or a tab alone.
+//! are in Vim, whose `\s` is a space or a tab alone. Ignoring case is ASCII
+//! too: any other letter matches itself alone, where Vim and the `regex`
+//! crate also match its other case.
 
 const std = @import("std");
 const expect = @import("shakedown").expect;
@@ -655,6 +657,7 @@ fn isWord(cp: u21) bool {
     return cp != eof and cp < 128 and (std.ascii.isAlphanumeric(@intCast(cp)) or cp == '_');
 }
 
+/// ASCII letters in lower case, and every other character itself.
 fn fold(cp: u21) u21 {
     return if (cp < 128) std.ascii.toLower(@intCast(cp)) else cp;
 }
@@ -1012,6 +1015,9 @@ test "rust dialect: what tags and grammar queries use" {
     try expectMatch(.rust, "^foo", "bar\nfoo", false);
     try expectMatch(.rust, "bar$", "bar\nfoo", false);
     try expectMatch(.rust, "(?i-s)^a$", "A", true);
+    // Ignoring case is of ASCII letters.
+    try expectMatch(.rust, "(?i)^éa$", "éA", true);
+    try expectMatch(.rust, "(?i)^é$", "É", false);
 }
 
 test "vim dialect: what nvim-treesitter's match? patterns mean" {
