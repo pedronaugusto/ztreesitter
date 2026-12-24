@@ -3,8 +3,8 @@
 [tree-sitter](https://tree-sitter.github.io/) for Zig 0.17: the runtime,
 vendored and built with `zig build`, a Zig API over it, query predicates in
 both the dialect tree-sitter's own bindings use and Neovim's, tags, a
-document's injected layers, and a catalogue of the 320 grammars nvim-treesitter pins, each compiled only when a
-program names it.
+document's injected layers, and a catalogue of the 320 grammars
+nvim-treesitter pins, each compiled only when a program names it.
 
 ## Usage
 
@@ -47,7 +47,7 @@ while (try captures.next()) |event| {
 
 ## Install
 
-Requires Zig 0.17. ztreesitter depends on
+Requires Zig 0.17.1. ztreesitter depends on
 [aegis](https://github.com/pedronaugusto/aegis), which the fetch brings with it, and on
 each grammar it catalogues as a lazy dependency, fetched only when a program names it.
 
@@ -167,48 +167,20 @@ in its own state turns a language name into a `Grammar`, so aliases are the
 caller's. `update(io, input, wanted, options)` parses the root, resolves
 injections over `wanted` only (combined ones over the whole document, since a
 partial set would parse another tree), parses the layers that meet it, and
-returns where the layers changed. `edit` records an edit on every tree; the
-next `update` parses again only the layers it touched. One parser per
+returns where the layers changed. `edit` records an edit on every tree, any
+number of them before an `update`; the next `update` parses again only the
+layers they touched. One parser per
 language serves every layer of it, nesting stops at `max_depth` (8), and a
 `snapshot` copies the trees for another thread.
 
 ## Design
 
-- **Predicates have two dialects.** The runtime leaves predicates to the
-  binding. nvim-treesitter's queries are written for Neovim, where `match?`
-  is a Vim regular expression in very-magic mode and `lua-match?` a Lua
-  pattern; grammar repositories and Helix write `match?` in the Rust
-  `regex` crate's syntax. Each embedded query carries its dialect, and
-  `Query.init` takes one. Both regex syntaxes compile to one Pike VM, which
-  reads text in chunks and runs in linear time; Lua patterns follow Lua 5.1's
-  matcher.
-- **Evaluating predicates allocates nothing, and is bounded.** A
-  `QueryCursor` holds the working memory for it (about 72 KB) from `init`. A
-  Lua pattern backtracks, as in Lua: its search is a cancellation point and
-  stops with `error.TooManySteps` past a step budget, dropping that match
-  undecided. A query's predicates are compiled once, with the allocator given
-  to `Query.init`, which the query keeps. The runtime's own lists of matches
-  in progress grow as it matches, through the runtime's allocator, without a
-  limit until `QueryCursor.setMatchLimit` sets one.
-- **Unknown predicates are refused.** `Query.init` fails with
-  `UnsupportedPredicate`, naming the predicate and pattern in a
-  `QueryDiagnostic`, unless the caller lists it as pass-through, which leaves
-  it unevaluated for the caller to read with `Query.predicates`. `set!`,
-  `is?`, `is-not?` and the directives (`offset!`, `gsub!`, `strip!`, ...)
-  are kept for the consumer.
-- **The allocator seam covers the runtime only.** `setAllocator` puts a Zig
-  allocator behind `ts_set_allocator`, process-wide, before any parser
-  exists. The runtime never checks an allocation, so a failure through the
-  seam panics. Grammar scanners allocate with libc: some mix the runtime's
-  functions with libc's, so they are not pointed at the seam.
-- **Grammar C is never sanitized.** It is third-party and unpatched, and
-  Zig's Debug default would trap on its undefined behaviour in every
-  consumer's Debug build. ztreesitter's own suite runs once more with the
-  runtime sanitized (`-Dsanitize_c`, a development option: a consumer's
-  build takes no option, and its runtime is never sanitized).
-- **The C surface is checked against the header.** `src/c.zig` is written by
-  hand and `src/abi_check.zig` compares it with `api.h` by reflection in both
-  directions, so a re-vendor that changes the API fails to compile.
+Predicates mean what their dialect says or are refused. Evaluating them
+allocates nothing, and is bounded: regular expressions run in linear time,
+and a Lua pattern stops with `error.TooManySteps` past a step budget. The C
+declarations are checked against `api.h` by reflection.
+[docs/design.md](docs/design.md) has the reasons, and how tags and layers
+work.
 
 ## Scope
 
@@ -273,10 +245,12 @@ not pushed yet without downloading them.
 [CI](.github/workflows/ci.yml) is preflight's gate, generated from
 `ci/workflow.json` by `bay generate`: the source checks (formatting, glint's
 rules, layers, this README's usage block), the suite on Linux, macOS and
-Windows, compile-only targets, and the suite with the runtime sanitized. The
-nightly adds the full matrix, the vendor check, and every grammar of the
-catalogue compiled and linked, each defining only names in its namespace and
-none defined twice (`zig build check-grammars -Dgrammars=all`).
+Windows, and the suite with the runtime sanitized. A release adds the release
+modes, the targets that are only compiled, and every grammar of the catalogue
+but the GPL and LGPL ones compiled and linked, each defining only names in
+its namespace and none defined twice (`zig build check-grammars
+-Dgrammars=all`). The nightly runs that too, with the full matrix, the fuzz
+targets and the vendor check.
 
 ## Licence
 

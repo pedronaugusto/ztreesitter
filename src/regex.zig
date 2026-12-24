@@ -824,7 +824,7 @@ pub const Matcher = struct {
 
 /// Match spans over a whole slice, leftmost-first as the `regex` crate's
 /// `find`: the match starting earliest, and of those the one the pattern's
-/// order prefers. About 80 KB: allocate one and reuse it.
+/// order prefers. About 104 KB: allocate one and reuse it.
 pub const Finder = struct {
     lists: [2]Threads,
     stack: [max_instructions]u16,
