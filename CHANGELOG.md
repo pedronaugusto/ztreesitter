@@ -20,6 +20,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Several `Layers.edit` calls before an `update` each count where the ones before left the text: the layer an edit is in is parsed again, and the ranges `update` returns are in the text it was given. `Layers.all` gives ranges moved with each edit.
 - `Layers.update` costs time in proportion to the layers, not to their square: each layer finds its own children, those outside the wanted range are not queried unless their language combines injections, and layers that go are removed in one pass.
+- `Tags.collect` finds the scopes around a name under `(#is-not? local)` by search, and its definitions by name, where each name went through every scope of the file.
 - An injection over a node less its named children costs time in proportion to the children, not to their square.
 - In Neovim's dialect `match?` takes a node's text as one line, as Vim takes a string: `^` and `$` hold at the text's ends alone, not at each line's, and `.` takes a newline.
 - `offset!` counts its columns in code units, so an injection in UTF-16 text starts and ends where the same one in UTF-8 does, and one too large for any column leaves the node's own range.

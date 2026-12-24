@@ -18,6 +18,7 @@
 //! definition counts only for names after it.
 
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const types = @import("types.zig");
 const node_mod = @import("node.zig");
 const language_mod = @import("language.zig");
@@ -273,7 +274,6 @@ pub const Tags = struct {
     }
 };
 
-/// `r`'s text from `input`, as UTF-8.
 /// U+FFFD's UTF-8 in `out`, and its length.
 fn replacement(out: *[4]u8) u3 {
     const bytes = "\u{FFFD}";
@@ -281,6 +281,7 @@ fn replacement(out: *[4]u8) u3 {
     return bytes.len;
 }
 
+/// `r`'s text from `input`, as UTF-8.
 fn readUtf8(gpa: std.mem.Allocator, input: types.Input, r: Range, out: *std.ArrayList(u8)) error{OutOfMemory}!void {
     const raw = try gpa.alloc(u8, r.end_byte - r.start_byte);
     defer gpa.free(raw);
@@ -309,69 +310,163 @@ fn readUtf8(gpa: std.mem.Allocator, input: types.Input, r: Range, out: *std.Arra
     }
 }
 
-/// The locals query's scopes and definitions, in the order it found them.
+/// The locals query's scopes, each with the names defined in it.
 const Scopes = struct {
+    /// By where they start, one around another before it: `nest`'s order.
     list: std.ArrayList(Scope) = .empty,
+    /// How many scopes the lookups went through: what they cost.
+    looked: u64 = 0,
 
     const Scope = struct {
         range: Range,
         inherits: bool,
-        definitions: std.ArrayList(Definition) = .empty,
+        /// How many scopes were found before it.
+        found: u32,
+        /// The innermost scope around it, in `list`; the whole text's is its own.
+        parent: u32 = 0,
+        /// Where each name is first defined in it.
+        definitions: std.StringHashMapUnmanaged(u32) = .empty,
     };
 
-    const Definition = struct { start: u32, text: []const u8 };
+    /// `found`: how many scopes were found before it.
+    const Definition = struct { range: Range, text: []const u8, found: u32 };
 
     /// Longer names are never local.
     const max_name = 1024;
 
+    /// The whole text is a scope that inherits nothing, as in tags.rs.
+    const whole: Scope = .{ .range = .everything, .inherits = false, .found = 0 };
+
     fn collect(s: *Scopes, arena: std.mem.Allocator, io: std.Io, l: *const Tags.Locals, cursor: *query_mod.Cursor, root: Node, input: types.Input) CollectError!void {
-        // The whole text is a scope that inherits nothing, as in tags.rs.
-        try s.list.append(arena, .{ .range = .everything, .inherits = false });
+        try s.list.append(arena, whole);
+        var definitions: std.ArrayList(Definition) = .empty;
         var matches = cursor.matches(io, &l.query, root, input, .{});
         while (try matches.next()) |m| for (m.captures) |cap| {
             const r = cap.node.range();
+            const found: u32 = @intCast(s.list.items.len);
             if (l.scope == cap.index) {
-                try s.list.append(arena, .{ .range = r, .inherits = l.inherits[m.pattern] });
+                try s.list.append(arena, .{ .range = r, .inherits = l.inherits[m.pattern], .found = found });
             } else if (l.definition[cap.index]) {
                 if (r.end_byte - r.start_byte > max_name) continue;
-                const scope = s.innermost(r, s.list.items.len) orelse continue;
                 const text = try arena.alloc(u8, r.end_byte - r.start_byte);
-                try scope.definitions.append(arena, .{ .start = r.start_byte, .text = input.copy(r.start(), r.end_byte, text) });
+                try definitions.append(arena, .{ .range = r, .text = input.copy(r.start(), r.end_byte, text), .found = found });
             }
         };
+        s.nest();
+        for (definitions.items) |d| try s.define(arena, d);
     }
 
-    /// The last scope found among the first `n` that contains `r`.
-    fn innermost(s: *Scopes, r: Range, n: usize) ?*Scope {
-        var i = n;
-        while (i > 0) {
-            i -= 1;
-            const scope = &s.list.items[i];
-            if (scope.range.start_byte <= r.start_byte and r.end_byte <= scope.range.end_byte) return scope;
+    /// Order the scopes and give each its parent. They are nodes of one
+    /// tree and the whole text, so of two that meet, one holds the other.
+    fn nest(s: *Scopes) void {
+        const items = s.list.items;
+        std.mem.sort(Scope, items, {}, struct {
+            fn less(_: void, a: Scope, b: Scope) bool {
+                if (a.range.start_byte != b.range.start_byte) return a.range.start_byte < b.range.start_byte;
+                if (a.range.end_byte != b.range.end_byte) return a.range.end_byte > b.range.end_byte;
+                return a.found < b.found;
+            }
+        }.less);
+        for (items[1..], 0..) |*scope, before| {
+            var above: u32 = @intCast(before);
+            while (items[above].range.end_byte < scope.range.end_byte) above = items[above].parent;
+            scope.parent = above;
         }
-        return null;
+    }
+
+    /// Enter a definition in the innermost scope around it that was found
+    /// before it: tags.rs knows no other yet.
+    fn define(s: *Scopes, arena: std.mem.Allocator, d: Definition) error{OutOfMemory}!void {
+        var at = s.innermost(d.range);
+        while (s.list.items[at].found >= d.found) at = s.list.items[at].parent;
+        const slot = try s.list.items[at].definitions.getOrPut(arena, d.text);
+        const start = d.range.start_byte;
+        slot.value_ptr.* = if (slot.found_existing) @min(slot.value_ptr.*, start) else start;
+    }
+
+    /// The innermost scope around `r`: the last to start by it, or one
+    /// around that.
+    fn innermost(s: *Scopes, r: Range) u32 {
+        const items = s.list.items;
+        // The whole text starts by any range, and ends after it.
+        var at: u32 = @intCast(std.sort.partitionPoint(Scope, items, r.start_byte, startsBy) - 1);
+        while (items[at].range.end_byte < r.end_byte) : (at = items[at].parent) s.looked += 1;
+        return at;
+    }
+
+    fn startsBy(byte: u32, scope: Scope) bool {
+        return scope.range.start_byte <= byte;
     }
 
     /// `name` is defined at or before it in a scope around it that it can
     /// see. tags.rs runs locals patterns first, so a definition at the
     /// name itself counts.
-    fn isLocal(s: *const Scopes, input: types.Input, name: Range) bool {
+    fn isLocal(s: *Scopes, input: types.Input, name: Range) bool {
         if (s.list.items.len == 0) return false;
         if (name.end_byte - name.start_byte > max_name) return false;
         var buffer: [max_name]u8 = undefined;
         const text = input.copy(name.start(), name.end_byte, &buffer);
-        var i = s.list.items.len;
-        while (i > 0) {
-            i -= 1;
-            const scope = s.list.items[i];
-            // Scopes found after the name were not there yet in tags.rs.
-            if (scope.range.start_byte > name.start_byte) continue;
-            if (!(scope.range.start_byte <= name.start_byte and name.end_byte <= scope.range.end_byte)) continue;
-            for (scope.definitions.items) |d| {
-                if (d.start <= name.start_byte and std.mem.eql(u8, d.text, text)) return true;
-            }
+        var at = s.innermost(name);
+        while (true) {
+            s.looked += 1;
+            const scope = &s.list.items[at];
+            if (scope.definitions.get(text)) |start| if (start <= name.start_byte) return true;
+            // The outermost, the whole text, inherits nothing.
             if (!scope.inherits) return false;
+            at = scope.parent;
         }
-        return false;
     }
 };
+
+/// How many scopes looking up a name in each of `n` functions goes through,
+/// each with a block in it.
+fn lookedOver(n: u32) !u64 {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const text = try arena.alloc(u8, 10 * n);
+    @memset(text, 'x');
+    var scopes: Scopes = .{};
+    try scopes.list.append(arena, Scopes.whole);
+    for (0..n) |k| {
+        const at: u32 = @intCast(10 * k);
+        try scopes.list.append(arena, .{ .range = .{ .start_byte = at, .end_byte = at + 10 }, .inherits = true, .found = @intCast(2 * k + 1) });
+        try scopes.list.append(arena, .{ .range = .{ .start_byte = at + 2, .end_byte = at + 8 }, .inherits = true, .found = @intCast(2 * k + 2) });
+    }
+    scopes.nest();
+    // The last function defines the name, in itself.
+    const last = 10 * (n - 1);
+    try scopes.define(arena, .{ .range = .{ .start_byte = last, .end_byte = last + 1 }, .text = "x", .found = 2 * n + 1 });
+    for (0..n) |k| {
+        const at: u32 = @intCast(10 * k + 4);
+        try expect.equal(k == n - 1, scopes.isLocal(.{ .slice = text }, .{ .start_byte = at, .end_byte = at + 1 }));
+    }
+    return scopes.looked;
+}
+
+test "looking names up goes through the scopes around them, not every scope" {
+    try std.testing.expect(try lookedOver(200) < 3 * try lookedOver(100));
+}
+
+test "a name is local where a scope around it defines it before the name" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const input: types.Input = .{ .slice = "a b a b a b a b a b " };
+    var scopes: Scopes = .{};
+    // Found out of order, and one node a scope twice.
+    try scopes.list.append(arena, Scopes.whole);
+    for ([_]struct { u32, u32, bool }{ .{ 8, 12, false }, .{ 4, 16, true }, .{ 4, 16, true }, .{ 17, 19, true } }, 1..) |scope, found| {
+        try scopes.list.append(arena, .{ .range = .{ .start_byte = scope[0], .end_byte = scope[1] }, .inherits = scope[2], .found = @intCast(found) });
+    }
+    scopes.nest();
+    // `a` in the scopes of 4 to 16, `b` in the whole text.
+    try scopes.define(arena, .{ .range = .{ .start_byte = 4, .end_byte = 5 }, .text = "a", .found = 5 });
+    try scopes.define(arena, .{ .range = .{ .start_byte = 2, .end_byte = 3 }, .text = "b", .found = 5 });
+    // Of the names at 0, 2, 4 and so on; the scope of 8 to 12 inherits nothing.
+    const local = [_]bool{ false, true, true, true, false, false, true, true, false, true };
+    for (local, 0..) |want, k| {
+        const at: u32 = @intCast(2 * k);
+        try expect.equal(want, scopes.isLocal(input, .{ .start_byte = at, .end_byte = at + 1 }));
+    }
+}

@@ -75,6 +75,7 @@ test {
     _ = @import("regex.zig");
     _ = @import("lua_pattern.zig");
     _ = @import("predicates.zig");
+    _ = @import("tags.zig");
     _ = @import("types.zig");
     std.testing.refAllDecls(@This());
 }
