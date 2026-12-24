@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Several `Layers.edit` calls before an `update` each count where the ones before left the text: the layer an edit is in is parsed again, and the ranges `update` returns are in the text it was given. `Layers.all` gives ranges moved with each edit.
 - `Layers.update` costs time in proportion to the layers, not to their square: each layer finds its own children, those outside the wanted range are not queried unless their language combines injections, and layers that go are removed in one pass.
 - An injection over a node less its named children costs time in proportion to the children, not to their square.
 - An injection whose `offset!` is malformed is parsed over its node's own range.

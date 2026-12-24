@@ -1242,6 +1242,65 @@ test "layers: an edit parses again only the layers it touches, and an injection 
     try std.testing.expectEqualStrings("p { color: red; }", layerTexts(&layers, removed, "css", &texts)[0]);
 }
 
+test "layers: edits one after another before an update leave what a fresh parse gives" {
+    const html = try need("html");
+    _ = try need("javascript");
+    const names: Names = .{};
+    const text = "<p>x</p><script>let a = 1;</script>";
+    var layers: ts.Layers = try .init(gpa, html, &names.resolver, .{});
+    defer layers.deinit();
+    _ = try layers.update(io, .{ .slice = text }, .everything, .{});
+
+    // The first edit moves the script by more than it is long; the second
+    // is in it, where it now is.
+    var buffers: [2][256]u8 = undefined;
+    const filler: [100]u8 = @splat('y');
+    const moved, const first = splice(&buffers[0], text, 3, 0, &filler);
+    try layers.edit(first);
+    const script = layerOf(&layers, "javascript").?;
+    try std.testing.expectEqualStrings("let a = 1;", moved[script.ranges[0].start_byte..script.ranges[0].end_byte]);
+    const at: u32 = @intCast(std.mem.find(u8, moved, "1;").?);
+    const edited, const second = splice(&buffers[1], moved, at, 1, "(");
+    try layers.edit(second);
+    _ = try layers.update(io, .{ .slice = edited }, .everything, .{});
+
+    var afresh: ts.Layers = try .init(gpa, html, &names.resolver, .{});
+    defer afresh.deinit();
+    _ = try afresh.update(io, .{ .slice = edited }, .everything, .{});
+    const want = try sexp(layerOf(&afresh, "javascript").?.tree.rootNode());
+    defer gpa.free(want);
+    const got = try sexp(layerOf(&layers, "javascript").?.tree.rootNode());
+    defer gpa.free(got);
+    try std.testing.expectEqualStrings(want, got);
+}
+
+test "layers: a changed range is where the edits after it moved it" {
+    const json = try need("json");
+    const names: Names = .{};
+    const text = "[\"early\", \"filler\", \"filler\", \"filler\", \"late\"]";
+    const host = jsonInjecting(json, "((number) @injection.content (#set! injection.language \"json\"))");
+    var layers: ts.Layers = try .init(gpa, &host, &names.resolver, .{});
+    defer layers.deinit();
+    _ = try layers.update(io, .{ .slice = text }, .everything, .{});
+
+    // Text of the same length and kind: the trees do not differ there, so
+    // the edit alone says it changed.
+    var buffers: [2][128]u8 = undefined;
+    const late: u32 = @intCast(std.mem.find(u8, text, "late").?);
+    const renamed, const first = splice(&buffers[0], text, late, 4, "last");
+    try layers.edit(first);
+    const inserted = "very ";
+    const edited, const second = splice(&buffers[1], renamed, 2, 0, inserted);
+    try layers.edit(second);
+    const changed = try layers.update(io, .{ .slice = edited }, .everything, .{});
+    const now = late + @as(u32, inserted.len);
+    try std.testing.expectEqualStrings("last", edited[now..][0..4]);
+    const covered = for (changed) |r| {
+        if (r.start_byte <= now and now + 4 <= r.end_byte) break true;
+    } else false;
+    try std.testing.expect(covered);
+}
+
 test "layers: injections resolve over the wanted range, combined ones over the whole document" {
     const md = try need("markdown");
     _ = try need("markdown_inline");

@@ -89,14 +89,14 @@ pub const Layers = struct {
     changed: std.ArrayList(Range) = .empty,
     /// `changed` was returned: the next `update` starts it afresh.
     returned: bool = false,
-    /// Edited since `update` last read the layers' moved ranges back.
-    edited: bool = false,
     /// How many times `update` looked at a layer: what it costs beside
     /// parsing and querying.
     looked: u64 = 0,
 
     const Entry = struct {
         layer: Layer,
+        /// The layer's own `ranges`, which an edit moves in place.
+        ranges: []Range,
         /// Edited since parsed.
         dirty: bool = false,
         /// Where its injections were resolved since it was last parsed or
@@ -161,47 +161,36 @@ pub const Layers = struct {
     }
 
     /// The layers, root first, parents before children. Valid until the
-    /// next `edit` or `update`; after an `edit`, ranges are where they were
-    /// until the next `update`.
+    /// next `edit` or `update`; an `edit` moves their ranges with the text.
     pub fn all(l: *const Layers) []const Layer {
         return l.list.items(.layer);
     }
 
     /// Record an edit to the text on every layer. The next `update` parses
-    /// the layers it touches again, from their edited trees.
+    /// the layers it touches again, from their edited trees. Several edits
+    /// before an `update` are each in the text the one before left.
     pub fn edit(l: *Layers, e: types.InputEdit) error{OutOfMemory}!void {
         l.fresh();
         try l.changed.ensureUnusedCapacity(l.gpa, 1);
         const layers = l.list.items(.layer);
+        const ranges = l.list.items(.ranges);
         const dirty = l.list.items(.dirty);
         const resolved = l.list.items(.resolved);
-        for (layers, dirty, resolved, 0..) |*layer, *d, *r, i| {
-            if (i == 0 or touches(layer.ranges, e.start_byte, e.old_end_byte)) d.* = true;
+        for (layers, ranges, dirty, resolved, 0..) |*layer, own, *d, *r, i| {
+            if (i == 0 or touches(own, e.start_byte, e.old_end_byte)) d.* = true;
             r.* = null;
-            // Moves the tree's included ranges too; `update` reads them back.
+            // The tree's included ranges move with it, as the layer's do.
             layer.tree.edit(e);
+            moveRanges(own, e);
         }
-        l.edited = true;
+        // What part of one the edit replaced, the edit's own range covers.
+        moveRanges(l.changed.items, e);
         l.changed.appendAssumeCapacity(.{
             .start_byte = e.start_byte,
             .end_byte = e.new_end_byte,
             .start_point = e.start_point,
             .end_point = e.new_end_point,
         });
-    }
-
-    /// Each injected layer's ranges as its edited tree has them.
-    fn readMovedRanges(l: *Layers) error{OutOfMemory}!void {
-        for (l.list.items(.layer)) |*layer| {
-            if (layer.ranges.len == 0) continue;
-            var moved = layer.tree.includedRanges();
-            defer moved.deinit();
-            if (std.mem.eql(u8, std.mem.sliceAsBytes(moved.items), std.mem.sliceAsBytes(layer.ranges))) continue;
-            const ranges = try l.gpa.dupe(Range, moved.items);
-            l.gpa.free(layer.ranges);
-            layer.ranges = ranges;
-        }
-        l.edited = false;
     }
 
     /// Parse the root if it needs it, resolve injections over `wanted`
@@ -212,12 +201,11 @@ pub const Layers = struct {
     /// not parsed again, until an `update` wants them.
     pub fn update(l: *Layers, io: std.Io, input: Input, wanted: Range, options: UpdateOptions) UpdateError![]const Range {
         l.fresh();
-        if (l.edited) try l.readMovedRanges();
         if (l.list.len == 0) {
             try l.changed.ensureUnusedCapacity(l.gpa, 1);
             var tree = try l.parse(io, input, l.root, &.{}, null, options);
             errdefer tree.deinit();
-            try l.list.append(l.gpa, .{ .layer = .{ .id = l.newId(), .parent = null, .grammar = l.root, .tree = tree, .ranges = &.{}, .depth = 0 } });
+            try l.list.append(l.gpa, .{ .layer = .{ .id = l.newId(), .parent = null, .grammar = l.root, .tree = tree, .ranges = &.{}, .depth = 0 }, .ranges = &.{} });
             l.changed.appendAssumeCapacity(.everything);
         }
         l.link();
@@ -561,6 +549,7 @@ pub const Layers = struct {
                 const ranges = try l.gpa.dupe(Range, s.ranges.items);
                 l.gpa.free(child.ranges);
                 child.ranges = ranges;
+                l.list.items(.ranges)[j] = ranges;
                 l.list.items(.dirty)[j] = true;
                 continue;
             }
@@ -572,6 +561,7 @@ pub const Layers = struct {
             errdefer tree.deinit();
             try l.list.append(l.gpa, .{
                 .layer = .{ .id = l.newId(), .parent = parent.id, .grammar = s.grammar, .tree = tree, .ranges = ranges, .depth = parent.depth + 1 },
+                .ranges = ranges,
                 .combined = s.combined,
                 .above = @intCast(i),
             });
@@ -872,6 +862,12 @@ fn inside(ranges: []const Range, r: Range) bool {
         } else if (x.start_byte < r.end_byte and r.start_byte < x.end_byte) return true;
     }
     return false;
+}
+
+/// Move `ranges`, of the text before `e`, to where they are after it.
+fn moveRanges(ranges: []Range, e: types.InputEdit) void {
+    // Range and InputEdit have the runtime's layouts, asserted in types.zig.
+    for (ranges) |*r| c.ts_range_edit(seam.as(*c.Range, r), seam.as(*const c.InputEdit, &e));
 }
 
 /// An edit of `[start, old_end]` touches a range of `ranges`, ends included.
