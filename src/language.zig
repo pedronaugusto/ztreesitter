@@ -72,6 +72,7 @@ pub const Language = struct {
         return c.ts_language_state_count(language.ptr);
     }
 
+    /// The symbol's name, or null when the grammar has no such symbol.
     pub fn symbolName(language: Language, symbol: u16) ?[]const u8 {
         return if (c.ts_language_symbol_name(language.ptr, symbol)) |n| std.mem.span(n) else null;
     }
@@ -84,7 +85,11 @@ pub const Language = struct {
 
     pub const SymbolType = enum { regular, anonymous, supertype, auxiliary };
 
-    pub fn symbolType(language: Language, symbol: u16) SymbolType {
+    /// The symbol's type, or null when the grammar has no such symbol.
+    pub fn symbolType(language: Language, symbol: u16) ?SymbolType {
+        // The runtime reads its table at `symbol` unchecked; a name is what
+        // every symbol has, the two error symbols past the table's end too.
+        if (c.ts_language_symbol_name(language.ptr, symbol) == null) return null;
         return switch (c.ts_language_symbol_type(language.ptr, symbol)) {
             .Regular => .regular,
             .Anonymous => .anonymous,

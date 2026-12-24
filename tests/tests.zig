@@ -74,6 +74,22 @@ test "every selected grammar loads, parses its sample and compiles its queries" 
     try expect.equal(@as(usize, 0), failures);
 }
 
+test "a symbol a grammar does not have has no name and no type" {
+    const lang = (try need("json")).language();
+    const number = lang.symbolForName("number", true).?;
+    try expect.equal(.regular, lang.symbolType(number).?);
+    try expect.equal(.anonymous, lang.symbolType(lang.symbolForName("[", false).?).?);
+    // The error symbol is every grammar's, past the end of its table.
+    const failed = lang.symbolForName("ERROR", true).?;
+    try std.testing.expect(failed >= lang.symbolCount());
+    try expect.equal(.regular, lang.symbolType(failed).?);
+    const count: u16 = @intCast(lang.symbolCount());
+    for ([_]u16{ count, count + 1, 0x7fff }) |none| {
+        try std.testing.expect(lang.symbolName(none) == null);
+        try std.testing.expect(lang.symbolType(none) == null);
+    }
+}
+
 test "every selected grammar is in the catalogue under its own name" {
     for (grammars.list) |g| {
         const entry = for (catalogue.grammars) |e| {
