@@ -3,7 +3,9 @@
 //! - `.vim`: what Neovim's `match?` sees. Neovim prepends `\v` to every
 //!   pattern that does not choose a mode itself, so this is Vim's very-magic
 //!   syntax: `=` is `?`, `<` and `>` are word boundaries, `%(` opens a group,
-//!   `\c` makes the whole pattern ignore case.
+//!   `\c` makes the whole pattern ignore case. The text is one line to it,
+//!   as a string is to Vim (`:help string-match`): `^` and `$` hold at its
+//!   ends alone, and `.` takes a newline.
 //! - `.rust`: what tree-sitter's own binding and Helix use, the `regex`
 //!   crate's syntax: `(?i)`, `(?:`, `\A`, `\z`, `\b`.
 //!
@@ -32,8 +34,6 @@ pub const Error = error{ InvalidPattern, OutOfMemory };
 const Assertion = enum {
     text_start,
     text_end,
-    line_start,
-    line_end,
     word_boundary,
     not_word_boundary,
     word_start,
@@ -42,7 +42,8 @@ const Assertion = enum {
 
 const Inst = union(enum) {
     char: u21,
-    any: void, // any code point but '\n'
+    any: void, // any code point
+    any_but_newline: void,
     class: u16, // index into `classes`
     split: [2]u16,
     jump: u16,
@@ -84,6 +85,7 @@ const Node = union(enum) {
     empty,
     char: u21,
     any,
+    any_but_newline,
     class: u16,
     assert: Assertion,
     concat: []const u32,
@@ -267,15 +269,15 @@ const Parser = struct {
             '[' => return try p.bracket(),
             '.' => {
                 p.pos += 1;
-                return try p.add(.any);
+                return try p.add(if (p.dialect == .vim) .any else .any_but_newline);
             },
             '^' => {
                 p.pos += 1;
-                return try p.add(.{ .assert = if (p.dialect == .vim) .line_start else .text_start });
+                return try p.add(.{ .assert = .text_start });
             },
             '$' => {
                 p.pos += 1;
-                return try p.add(.{ .assert = if (p.dialect == .vim) .line_end else .text_end });
+                return try p.add(.{ .assert = .text_end });
             },
             '\\' => return try p.escape(),
             '*', '+', '?' => return error.InvalidPattern,
@@ -535,6 +537,7 @@ const Compiler = struct {
             .empty => {},
             .char => |ch| _ = try c.emit(.{ .char = ch }),
             .any => _ = try c.emit(.any),
+            .any_but_newline => _ = try c.emit(.any_but_newline),
             .class => |k| _ = try c.emit(.{ .class = k }),
             .assert => |a| _ = try c.emit(.{ .assert = a }),
             .concat => |items| for (items) |item| try c.compile(item),
@@ -660,8 +663,6 @@ fn holds(a: Assertion, prev: u21, cur: u21) bool {
     return switch (a) {
         .text_start => prev == eof,
         .text_end => cur == eof,
-        .line_start => prev == eof or prev == '\n',
-        .line_end => cur == eof or cur == '\n',
         .word_boundary => isWord(prev) != isWord(cur),
         .not_word_boundary => isWord(prev) == isWord(cur),
         .word_start => !isWord(prev) and isWord(cur),
@@ -675,7 +676,8 @@ fn acceptsIn(program: *const Program, inst: Inst, cp: u21) bool {
     const ic = program.ignore_case;
     return switch (inst) {
         .char => |ch| ch == cp or (ic and fold(ch) == fold(cp)),
-        .any => cp != '\n',
+        .any => true,
+        .any_but_newline => cp != '\n',
         .class => |k| blk: {
             const cls = program.classes[k];
             var hit = false;
@@ -1005,6 +1007,10 @@ test "rust dialect: what tags and grammar queries use" {
     try expectMatch(.rust, "(?-msxUR:a.)$", "ab", true);
     try expectMatch(.rust, "(?-msxUR:a.)$", "a\n", false);
     try expectMatch(.rust, "(?-i)^a$", "A", false);
+    // Without `m` and `s`, one text and a `.` that stops at a newline.
+    try expectMatch(.rust, "a.b", "a\nb", false);
+    try expectMatch(.rust, "^foo", "bar\nfoo", false);
+    try expectMatch(.rust, "bar$", "bar\nfoo", false);
     try expectMatch(.rust, "(?i-s)^a$", "A", true);
 }
 
@@ -1041,6 +1047,12 @@ test "vim dialect: what nvim-treesitter's match? patterns mean" {
     try expectMatch(.vim, "^\\s$", "\t", true);
     try expectMatch(.vim, "^\\s$", "\n", false);
     try expectMatch(.vim, "^\\S$", "\n", true);
+    // The text is one line, a newline in it a character like another.
+    try expectMatch(.vim, "a.b", "a\nb", true);
+    try expectMatch(.vim, "SELECT.+FROM", "SELECT a\nFROM t", true);
+    try expectMatch(.vim, "^foo", "bar\nfoo", false);
+    try expectMatch(.vim, "bar$", "bar\nfoo", false);
+    try expectMatch(.vim, "^bar.*foo$", "bar\nfoo", true);
     // In a collection a backslash escapes `]`, `^`, `-`, itself and a few
     // letters, and is a member before anything else.
     try expectMatch(.vim, "^[\\]\\-]+$", "]-", true);
