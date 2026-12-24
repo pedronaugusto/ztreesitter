@@ -1268,7 +1268,7 @@ test "layers: edits one after another before an update leave what a fresh parse 
     _ = try layers.update(io, .{ .slice = text }, .everything, .{});
 
     // The first edit moves the script by more than it is long; the second
-    // is in it, where it now is.
+    // is in it, where it now is, and makes the number a string.
     var buffers: [2][256]u8 = undefined;
     const filler: [100]u8 = @splat('y');
     const moved, const first = splice(&buffers[0], text, 3, 0, &filler);
@@ -1276,7 +1276,7 @@ test "layers: edits one after another before an update leave what a fresh parse 
     const script = layerOf(&layers, "javascript").?;
     try std.testing.expectEqualStrings("let a = 1;", moved[script.ranges[0].start_byte..script.ranges[0].end_byte]);
     const at: u32 = @intCast(std.mem.find(u8, moved, "1;").?);
-    const edited, const second = splice(&buffers[1], moved, at, 1, "(");
+    const edited, const second = splice(&buffers[1], moved, at, 1, "\"b\"");
     try layers.edit(second);
     _ = try layers.update(io, .{ .slice = edited }, .everything, .{});
 
