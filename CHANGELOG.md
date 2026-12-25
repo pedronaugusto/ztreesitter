@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
 ### Breaking
 
 - `Language.symbolType` returns null for a symbol the grammar does not have, as `Language.symbolName` does, where it read past the grammar's table.
@@ -18,6 +20,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `Query.predicates` gives the predicates the query options' `passthrough` names, each with its arguments (`Predicate`).
 - `QueryCursor.setDeadline` moves the deadline of the iteration under way.
+
+### Changed
+
+- Pins aegis 0.6.0.
 
 ### Fixed
 
