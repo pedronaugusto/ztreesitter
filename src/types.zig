@@ -114,10 +114,12 @@ pub const Input = union(enum) {
     pub const Reader = struct {
         /// The bytes starting at `byte`, as many as are contiguous there; an
         /// empty slice at or past the end. `point` is the position of `byte`
-        /// and may be ignored. The slice must stay valid until the next call.
+        /// and may be ignored. The slice must stay valid until the next call,
+        /// and may start at any address, in UTF-16 too.
         /// A slice must not end inside a character: the lexer reads each
         /// character whole from the slice it starts in, and reads a split
-        /// one as invalid.
+        /// one as invalid. A UTF-16 pair cut in two it asks for once more,
+        /// from the pair's start.
         read: *const fn (reader: *const Reader, byte: u32, point: Point) []const u8,
         encoding: Encoding = .utf8,
     };

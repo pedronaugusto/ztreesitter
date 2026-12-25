@@ -1415,6 +1415,125 @@ test "layers: an offset! counts its columns in code units, two bytes each in UTF
     }
 }
 
+/// A reader over a UTF-16 `text` in pieces of at most `most` bytes, four or more. They end
+/// between characters, as `Input.Reader` requires, or with `cuts` wherever they are full.
+const Unbroken = struct {
+    reader: ts.Input.Reader,
+    text: []const u8,
+    most: usize,
+    cuts: bool = false,
+
+    fn read(reader: *const ts.Input.Reader, byte: u32, _: ts.Point) []const u8 {
+        const self: *const Unbroken = @fieldParentPtr("reader", reader);
+        const rest = self.text[@min(byte, self.text.len)..];
+        if (rest.len <= self.most) return rest;
+        const piece = rest[0..self.most];
+        if (self.cuts) return piece;
+        const last = std.mem.readInt(u16, piece[piece.len - 2 ..][0..2], if (reader.encoding == .utf16le) .little else .big);
+        return if (std.unicode.utf16IsHighSurrogate(last)) piece[0 .. piece.len - 2] else piece;
+    }
+};
+
+/// `a` and `b` hold the same nodes at the same places.
+fn sameNodes(a: ts.Node, b: ts.Node) !void {
+    try std.testing.expectEqualStrings(a.kind(), b.kind());
+    try expect.equal(a.range(), b.range());
+    try expect.equal(a.childCount(), b.childCount());
+    for (0..a.childCount()) |i| try sameNodes(a.child(@intCast(i)).?, b.child(@intCast(i)).?);
+}
+
+test "a UTF-16 text parses to the same tree at an even and at an odd address, in any pieces" {
+    const g = try need("json");
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Pairs at every place a piece can end, and characters of one unit between them.
+    const text = "{\"\u{1f600}\u{1f601}a\u{1f602}\": [\"h\u{e9}\u{20ac}\u{10ffff}\", 12, null],\n \"b\": \"\u{10000}\u{10000}\u{10000}\"}";
+    const units = try std.unicode.utf8ToUtf16LeAlloc(a, text);
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var plain = try parse(&parser, g, text);
+    defer plain.deinit();
+    const shape = try sexp(plain.rootNode());
+    defer gpa.free(shape);
+
+    for ([_]ts.Encoding{ .utf16le, .utf16be }) |encoding| {
+        // One more unit than the text has: room to start a byte later.
+        const held = std.mem.sliceAsBytes(try a.alloc(u16, units.len + 1));
+        var first: ?ts.Tree = null;
+        defer if (first) |*tree| tree.deinit();
+        for ([_]usize{ 0, 1 }) |odd| {
+            const wide = held[odd..][0 .. 2 * units.len];
+            // utf8ToUtf16LeAlloc stores each unit little-endian.
+            for (units, 0..) |unit, i| std.mem.writeInt(u16, wide[2 * i ..][0..2], std.mem.littleToNative(u16, unit), if (encoding == .utf16le) .little else .big);
+            // Pieces that cut a pair in two, or a unit, give the same.
+            for ([_]struct { usize, bool }{ .{ wide.len, false }, .{ 4, false }, .{ 6, false }, .{ 10, false }, .{ 4, true }, .{ 5, true }, .{ 6, true }, .{ 7, true } }) |form| {
+                const most, const cuts = form;
+                const pieces: Unbroken = .{ .reader = .{ .read = Unbroken.read, .encoding = encoding }, .text = wide, .most = most, .cuts = cuts };
+                var tree = try parser.parse(io, .{ .reader = &pieces.reader }, null, .{});
+                errdefer tree.deinit();
+                const root = tree.rootNode();
+                const got = try sexp(root);
+                defer gpa.free(got);
+                try std.testing.expectEqualStrings(shape, got);
+                try expect.equal(@as(u32, @intCast(wide.len)), root.endByte());
+                if (first) |*same| {
+                    try sameNodes(same.rootNode(), root);
+                    tree.deinit();
+                } else first = tree;
+            }
+        }
+    }
+}
+
+test "a UTF-16 text that ends in half a pair is parsed to its end, the half one character" {
+    const g = try need("json");
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    try parser.setLanguage(g.language());
+    // A number, then the first half of U+1F600 and no more; and that half inside a string.
+    const cases = [_]struct { units: []const u16, start: u32, end: u32, kind: []const u8 }{
+        .{ .units = &.{ '1', ' ', 0xd83d }, .start = 4, .end = 6, .kind = "ERROR" },
+        .{ .units = &.{ '"', 'a', 0xd83d, 'b', '"' }, .start = 2, .end = 8, .kind = "string_content" },
+    };
+    for ([_]ts.Encoding{ .utf16le, .utf16be }) |encoding| for (cases) |case| for (0..2) |odd| {
+        var held: [12]u8 align(2) = @splat(0);
+        const wide = held[odd..][0 .. 2 * case.units.len];
+        for (case.units, 0..) |unit, i| std.mem.writeInt(u16, wide[2 * i ..][0..2], unit, if (encoding == .utf16le) .little else .big);
+        for ([_]usize{ wide.len, 6, 4 }) |most| {
+            const pieces: Unbroken = .{ .reader = .{ .read = Unbroken.read, .encoding = encoding }, .text = wide, .most = most, .cuts = true };
+            var tree = try parser.parse(io, .{ .reader = &pieces.reader }, null, .{});
+            defer tree.deinit();
+            const root = tree.rootNode();
+            try expect.equal(@as(u32, @intCast(wide.len)), root.endByte());
+            const node = root.descendantForByteRange(case.start, case.end).?;
+            try std.testing.expectEqualStrings(case.kind, node.kind());
+            try expect.equal(case.start, node.startByte());
+            try expect.equal(case.end, node.endByte());
+        }
+    };
+}
+
+test "a UTF-16 text's included range may start at any byte" {
+    const g = try need("json");
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    try parser.setLanguage(g.language());
+    // From the odd byte on the units are a digit's again: "1", then "2".
+    const text: [8]u8 align(2) = "1\x00\x002\x00\x00\x00\x00".*;
+    try parser.setIncludedRanges(&.{
+        .{ .start_byte = 0, .end_byte = 2, .end_point = .{ .column = 2 } },
+        .{ .start_byte = 3, .end_byte = 5, .start_point = .{ .column = 3 }, .end_point = .{ .column = 5 } },
+    });
+    const pieces: Unbroken = .{ .reader = .{ .read = Unbroken.read, .encoding = .utf16le }, .text = &text, .most = text.len };
+    var tree = try parser.parse(io, .{ .reader = &pieces.reader }, null, .{});
+    defer tree.deinit();
+    const number = tree.rootNode().namedChild(0).?;
+    try std.testing.expectEqualStrings("number", number.kind());
+    try expect.equal(0, number.startByte());
+    try expect.equal(5, number.endByte());
+}
+
 test "layers: a content node's ranges are the gaps between its named children" {
     const json = try need("json");
     const host = jsonInjecting(json, "((document (array) @injection.content) (#set! injection.language \"json\"))");

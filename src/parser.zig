@@ -80,8 +80,15 @@ pub const Parser = struct {
         const raw_input: c.Input = .{
             .payload = &source,
             .read = Source.read,
-            .encoding = input.encoding().toC(),
-            .decode = null,
+            .encoding = switch (input.encoding()) {
+                .utf8 => .UTF8,
+                .utf16le, .utf16be => .Custom,
+            },
+            .decode = switch (input.encoding()) {
+                .utf8 => null,
+                .utf16le => Utf16(.little).decode,
+                .utf16be => Utf16(.big).decode,
+            },
         };
         const result = c.ts_parser_parse_with_options(p.raw, p.reusable(old), raw_input, .{
             .payload = &progress,
@@ -141,3 +148,71 @@ const Source = struct {
         return chunk.ptr;
     }
 };
+
+/// UTF-16 decoded for the runtime, byte by byte: a text may start at any address, and the
+/// runtime's own decoders read a `uint16_t` where each character does. The same answers otherwise.
+fn Utf16(comptime endian: std.lang.Endian) type {
+    return struct {
+        /// The character `string` starts with, or -1 where it holds no whole unit, and how many
+        /// bytes it takes. A surrogate without its other half is itself.
+        ///
+        /// A pair's first half that ends `string` may have its other in the next piece of the text.
+        /// It is -1 at first: the lexer then reads the text again from there and asks a second
+        /// time, `code_point` still the -1 it was given (ts_lexer__get_lookahead). Alone then too,
+        /// it is the text's end, or a reader that never gives the pair whole.
+        fn decode(string: ?[*]const u8, length: u32, code_point: *i32) callconv(.c) u32 {
+            const bytes = seam.slice(u8, string, length);
+            if (bytes.len < 2) {
+                code_point.* = -1;
+                return length;
+            }
+            const asked_again = code_point.* == -1;
+            const first = std.mem.readInt(u16, bytes[0..2], endian);
+            code_point.* = first;
+            if (!std.unicode.utf16IsHighSurrogate(first)) return 2;
+            if (bytes.len < 4) {
+                if (!asked_again) code_point.* = -1;
+                return 2;
+            }
+            const second = std.mem.readInt(u16, bytes[2..4], endian);
+            if (!std.unicode.utf16IsLowSurrogate(second)) return 2;
+            code_point.* = 0x10000 + ((@as(i32, first) - 0xd800) << 10) + (@as(i32, second) - 0xdc00);
+            return 4;
+        }
+    };
+}
+
+test "UTF-16 is decoded alike at an even and at an odd address, in both byte orders" {
+    const cases = [_]struct { units: []const u16, length: u32, code_point: i32, taken: u32, again: bool = false }{
+        .{ .units = &.{'a'}, .length = 2, .code_point = 'a', .taken = 2 },
+        .{ .units = &.{ 0x20ac, 'b' }, .length = 4, .code_point = 0x20ac, .taken = 2 },
+        .{ .units = &.{ 0xd83d, 0xde00 }, .length = 4, .code_point = 0x1f600, .taken = 4 },
+        .{ .units = &.{ 0xd800, 0xdc00 }, .length = 4, .code_point = 0x10000, .taken = 4 },
+        .{ .units = &.{ 0xdbff, 0xdfff }, .length = 4, .code_point = 0x10ffff, .taken = 4 },
+        // Half a pair at the end, or a byte short of the other half: asked for again, then itself.
+        .{ .units = &.{0xd83d}, .length = 2, .code_point = 0xd83d, .taken = 2, .again = true },
+        .{ .units = &.{ 0xd83d, 0xde00 }, .length = 3, .code_point = 0xd83d, .taken = 2, .again = true },
+        // Half a pair before another character, which is no pair however often it is read.
+        .{ .units = &.{ 0xd83d, 'a' }, .length = 4, .code_point = 0xd83d, .taken = 2 },
+        .{ .units = &.{ 0xde00, 0xd83d }, .length = 4, .code_point = 0xde00, .taken = 2 },
+        // No whole unit.
+        .{ .units = &.{'a'}, .length = 1, .code_point = -1, .taken = 1 },
+        .{ .units = &.{}, .length = 0, .code_point = -1, .taken = 0 },
+    };
+    inline for (.{ std.lang.Endian.little, std.lang.Endian.big }) |endian| {
+        for (cases) |case| for (0..2) |odd| {
+            var held: [5]u8 align(2) = @splat(0);
+            for (case.units, 0..) |unit, i| std.mem.writeInt(u16, held[odd + 2 * i ..][0..2], unit, endian);
+            var code_point: i32 = 0;
+            if (case.again) {
+                _ = Utf16(endian).decode(held[odd..].ptr, case.length, &code_point);
+                try std.testing.expectEqual(-1, code_point);
+            }
+            try std.testing.expectEqual(case.taken, Utf16(endian).decode(held[odd..].ptr, case.length, &code_point));
+            try std.testing.expectEqual(case.code_point, code_point);
+        };
+        var code_point: i32 = 0;
+        try std.testing.expectEqual(0, Utf16(endian).decode(null, 0, &code_point));
+        try std.testing.expectEqual(-1, code_point);
+    }
+}
