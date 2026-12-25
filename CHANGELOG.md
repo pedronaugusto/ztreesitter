@@ -19,6 +19,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A program that uses ztreesitter beside another package whose generated options hold the same version and flags builds: Zig refused the one file both made.
 - Several `Layers.edit` calls before an `update` each count where the ones before left the text: the layer an edit is in is parsed again, and the ranges `update` returns are in the text it was given. `Layers.all` gives ranges moved with each edit.
 - `Layers.update` costs time in proportion to the layers, not to their square: each layer finds its own children, those outside the wanted range are not queried unless their language combines injections, and layers that go are removed in one pass.
 - `Tags.collect` finds the scopes around a name under `(#is-not? local)` by search, and its definitions by name, where each name went through every scope of the file.

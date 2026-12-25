@@ -74,10 +74,12 @@ fn addRuntime(b: *std.Build, p: *std.Build, target: std.Build.ResolvedTarget, op
 }
 
 /// What the sources read of the build: the version and whether the runtime
-/// is sanitized.
+/// is sanitized. The version is under the package's name: Zig names the file
+/// after its bytes, and another package's with the same bytes would be the same
+/// file in two modules, which Zig refuses.
 fn optionsModule(b: *std.Build, sanitize_c: bool, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) *std.Build.Module {
     const options = b.addOptions();
-    options.addOption([]const u8, "version", manifest.version);
+    options.addOption([]const u8, "ztreesitter_version", manifest.version);
     options.addOption(bool, "sanitize_c", sanitize_c);
     return b.createModule(.{ .root_source_file = options.getOutput(), .target = target, .optimize = optimize });
 }

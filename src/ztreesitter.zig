@@ -62,7 +62,7 @@ pub const LayersSnapshot = layers.Snapshot;
 pub const InjectionResolver = layers.Resolver;
 
 /// This package's version, from `build.zig.zon`.
-pub const version = options.version;
+pub const version = options.ztreesitter_version;
 /// The vendored runtime's version.
 pub const runtime_version = "0.27.1";
 /// The ABI versions of `parser.c` this runtime reads.
