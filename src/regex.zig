@@ -805,7 +805,7 @@ pub const Matcher = struct {
             if (held.len < want and !at_end) return;
             const at = codePointAt(held, 0);
             m.push(at.cp);
-            std.mem.copyForwards(u8, held, held[at.len..]);
+            @memmove(held[0 .. held.len - at.len], held[at.len..]);
             m.carry_len -= @intCast(at.len);
         }
     }
