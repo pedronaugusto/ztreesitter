@@ -598,7 +598,7 @@ pub const Layers = struct {
         if (span.reach <= r.start_byte) return;
         l.findOver(spans[0..middle], r, grammar, found);
         if (span.start >= r.end_byte) return;
-        if (span.end > r.start_byte and span.child < found.* orelse std.math.maxInt(u32) and l.unclaimed(span.child, grammar)) found.* = span.child;
+        if (span.end > r.start_byte and span.child < (found.* orelse std.math.maxInt(u32)) and l.unclaimed(span.child, grammar)) found.* = span.child;
         l.findOver(spans[middle + 1 ..], r, grammar, found);
     }
 
