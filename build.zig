@@ -97,11 +97,14 @@ pub fn dev(b: *std.Build, tools: type) void {
     const filters: []const []const u8 = if (test_filter) |f| &.{f} else &.{};
 
     const package = b.dependency("ztreesitter", .{ .target = target, .optimize = optimize });
+    // The host's, but x86_64 Linux where the lint reads the types: the tools are then
+    // linted on every machine as on a hosted one.
+    const host = tools.preflight.toolTarget(b);
     // The tools' aegis and hold, asked for with the same arguments, so hold's
     // aegis is this one module.
     const host_tools: std.lang.Optimize = .debug;
-    const host_aegis = b.dependency("aegis", .{ .target = b.graph.host, .optimize = host_tools }).module("aegis");
-    const host_hold = b.dependency("hold", .{ .target = b.graph.host, .optimize = host_tools }).module("hold");
+    const host_aegis = b.dependency("aegis", .{ .target = host, .optimize = host_tools }).module("aegis");
+    const host_hold = b.dependency("hold", .{ .target = host, .optimize = host_tools }).module("hold");
     const p = package.builder;
     // The sanitized suite's runtime and module are dev's own, from the package's sources; a
     // consumer's are never sanitized.
@@ -220,7 +223,7 @@ pub fn dev(b: *std.Build, tools: type) void {
         .name = "symbols",
         .root_module = b.createModule(.{
             .root_source_file = p.path("tools/symbols.zig"),
-            .target = b.graph.host,
+            .target = host,
             .imports = &.{.{ .name = "aegis", .module = host_aegis }},
         }),
     }));
@@ -245,7 +248,7 @@ pub fn dev(b: *std.Build, tools: type) void {
         .name = "upstream",
         .root_module = b.createModule(.{
             .root_source_file = p.path("tools/upstream.zig"),
-            .target = b.graph.host,
+            .target = host,
             .optimize = host_tools,
             .imports = &.{
                 .{ .name = "aegis", .module = host_aegis },
@@ -287,7 +290,7 @@ pub fn dev(b: *std.Build, tools: type) void {
         .name = "catalogue",
         .root_module = b.createModule(.{
             .root_source_file = p.path("tools/catalogue.zig"),
-            .target = b.graph.host,
+            .target = host,
             .optimize = host_tools,
             .imports = &.{
                 .{ .name = "aegis", .module = host_aegis },
