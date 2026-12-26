@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-26
+
 ### Fixed
 
 - A query with a capture, `+`, `*` or `?` after a group or an alternation that holds predicates alone, as `((#set! x)) @a`, is refused with `error.Syntax` at that suffix.
