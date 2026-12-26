@@ -2,7 +2,7 @@
 
 ## The runtime
 
-`libs/tree-sitter` is a copy of the tree-sitter runtime with two changes,
+`libs/tree-sitter` is a copy of the tree-sitter runtime with five changes,
 `libs/tree-sitter.patch` (below).
 
 | | |
@@ -26,7 +26,7 @@ needs wasmtime. The five entry points that exist only with it are excluded by
 name in `src/abi_check.zig`.
 
 Patched: `libs/tree-sitter.patch`, against `v0.27.1`
-(`10eb5ac119eec9cb4267a8e035066473983f5f3a`), two changes:
+(`10eb5ac119eec9cb4267a8e035066473983f5f3a`), five changes:
 
 - `lib/src/query.c`, `ts_query__parse_pattern`, line 2886 at `v0.27.1`:
   for a field before a predicate, `(pair key: (#set! x))` on json, the
@@ -35,6 +35,26 @@ Patched: `libs/tree-sitter.patch`, against `v0.27.1`
   `TSQueryErrorSyntax` at the field name. Unchanged upstream at `master`
   `ad067fddf76a32c3071f8f3a31e8719d348e2737`. Test: "a field before a
   predicate is a syntax error at the field" in `tests/tests.zig`.
+- `lib/src/query.c`, `ts_query__parse_pattern`, line 2911 at `v0.27.1`:
+  for a capture or a quantifier after a group or an alternation of predicates
+  alone, `((#set! x)) @a`, the capture is added to `steps[steps.size]` and the
+  quantifier repeats it, as above. The patch returns `TSQueryErrorSyntax` at
+  the suffix. Test: "a suffix after a group of predicates alone is a syntax
+  error at the suffix" in `tests/tests.zig`.
+- `lib/src/query.c`, `ts_query__parse_pattern`, line 2443 at `v0.27.1`: a
+  predicate directly in an alternation, `[(number) (#set! x)]`, is taken as a
+  branch without a step: it matches at every node, or its alternative is the
+  step itself and the query is followed for ever. A predicate holds for its
+  whole pattern wherever it stands, so the patch makes no branch of it. Test:
+  "a predicate in an alternation holds for the pattern and is no branch" in
+  `tests/tests.zig`.
+- `lib/src/query.c`, `ts_query__parse_pattern`, line 2982, and `ts_query_new`,
+  line 3137 at `v0.27.1`: for `+` after what can be left out, `((number)?)+` or
+  `[_*]+`, the step that leaves it out leads to the repeat, which leads back to
+  that step, and `ts_query_new`, or below a node the query cursor, goes round
+  for ever. The patch leads it past the repeat, as upstream does for `*`, and
+  every walk along the alternatives stops at one that leads backward. Test:
+  "+ after what can be left out matches as * does" in `tests/tests.zig`.
 - `lib/src/query.c`, `ts_query_cursor__advance`, line 4059, and
   `ts_query_cursor_next_capture`, line 4867 at `v0.27.1`: when the progress
   callback asks a query cursor to stop, upstream halts it as the end of the

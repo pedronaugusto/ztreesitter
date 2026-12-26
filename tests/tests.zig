@@ -713,6 +713,62 @@ test "a field before a predicate is a syntax error at the field (libs/tree-sitte
     try expect.equal(std.mem.find(u8, source, "key").?, diagnostic.offset);
 }
 
+test "a suffix after a group of predicates alone is a syntax error at the suffix (libs/tree-sitter.patch)" {
+    const g = try need("json");
+    // Such a group adds no step: upstream captured and repeated the one past its steps (UPSTREAM.md).
+    for ([_][]const u8{ "((#set! x))", "[(#set! x)]", "([(#set! x)])", "[((#set! x))]", "(string) ((#set! x) (#set! y))" }) |group| {
+        for ([_][]const u8{ "@a", "+", "*", "?" }) |suffix| {
+            for ([_][]const u8{ "", " " }) |space| {
+                const source = try std.mem.concat(gpa, u8, &.{ group, space, suffix });
+                defer gpa.free(source);
+                var diagnostic: ts.QueryDiagnostic = .{};
+                try expect.failure(error.Syntax, ts.Query.initDiagnostic(gpa, g.language(), source, .{ .dialect = .tree_sitter }, &diagnostic));
+                try expect.equal(group.len + space.len, diagnostic.offset);
+            }
+        }
+    }
+    // A node beside the predicate is what the suffix takes.
+    try expect.equal(2, try countMatches(g, "[\"a\", \"b\"]", .utf8, "((string) (#set! x)) @a"));
+}
+
+test "+ after what can be left out matches as * does (libs/tree-sitter.patch)" {
+    const g = try need("json");
+    // Upstream followed such a repeat back to its start for ever, compiling the query or, below a
+    // node, matching it (UPSTREAM.md).
+    const text = "{\"a\": [1, [2, \"b\"], \"c\"], \"d\": null}";
+    for ([_]struct { usize, []const u8 }{
+        .{ 39, "((number)?)" },
+        .{ 39, "((number)*)" },
+        .{ 48, "[_*]" },
+        .{ 41, "((number)? (string)?)" },
+        .{ 2, "(array ((number)?)#)" },
+        .{ 2, "(array ((number)* (string)?)# @a)" },
+    }) |case| {
+        for ([_]u8{ '+', '*' }) |repeat| {
+            // The repeat stands where `#` does, or at the end.
+            const source = if (std.mem.findScalar(u8, case[1], '#')) |at|
+                try gpa.print("{s}{c}{s}", .{ case[1][0..at], repeat, case[1][at + 1 ..] })
+            else
+                try gpa.print("{s}{c}", .{ case[1], repeat });
+            defer gpa.free(source);
+            try expect.equal(case[0], try countMatches(g, text, .utf8, source));
+        }
+    }
+}
+
+test "a predicate in an alternation holds for the pattern and is no branch (libs/tree-sitter.patch)" {
+    const g = try need("json");
+    // Upstream gave it a branch without a step, which matched at every node or led to itself.
+    const text = "[1, 2, \"a\", null]";
+    for ([_]struct { usize, []const u8 }{
+        .{ 2, "[(number) (#set! x)]" },
+        .{ 2, "[(#set! x) (number)]" },
+        .{ 3, "[(number) (#set! x) (string)]" },
+        .{ 3, "[(#set! x) (#set! y) (number) (string)] @a" },
+        .{ 1, "([(number) @n (#eq? @n \"1\")])" },
+    }) |case| try expect.equal(case[0], try countMatches(g, text, .utf8, case[1]));
+}
+
 test "a passed-through predicate is read with Query.predicates, one the dialect knows too" {
     const g = try need("json");
     const source = "((string) @s (#my-check? @s \"x\") (#match? @s \"\\\\p{L}\")) ((number) @n (#eq? @n \"1\"))";
@@ -1024,7 +1080,8 @@ test "fuzz: parseSlice takes any bytes, and a reader in any pieces parses the sa
     try shakedown.check(gpa, g, parsesAnyBytes, .{ .cases = 1000, .seed = 0x750 });
 }
 
-/// Any query source compiles or is refused, in either dialect.
+/// Any query source compiles or is refused, in either dialect, and one that compiles is matched to
+/// its end.
 fn compilesOrRefuses(g: *const ts.Grammar, case: *shakedown.Case) !void {
     const pieces = [_][]const u8{
         "(",       ")",                 "[",       "]",        "@a",          "@b",         " ",
@@ -1040,12 +1097,24 @@ fn compilesOrRefuses(g: *const ts.Grammar, case: *shakedown.Case) !void {
     const dialect: ts.Dialect = if (shakedown.gen.boolean(case.source)) .neovim else .tree_sitter;
     case.note("{t}: {s}", .{ dialect, text.items });
     var query = ts.Query.init(gpa, g.language(), text.items, .{ .dialect = dialect }) catch return;
-    query.deinit();
+    defer query.deinit();
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    try parser.setLanguage(g.language());
+    const chunks: Chunks = .init("{\"a\": [1, [\"x\"]]}", .utf8);
+    var tree = try parser.parse(io, .{ .reader = &chunks.reader }, null, .{});
+    defer tree.deinit();
+    var cursor = try ts.QueryCursor.init(gpa);
+    defer cursor.deinit();
+    // Repeats inside repeats have more ways to match than a test has time for.
+    cursor.setMatchLimit(32);
+    var matches = cursor.matches(io, &query, tree.rootNode(), .{ .reader = &chunks.reader }, .{});
+    while (try matches.next()) |_| {}
 }
 
-test "fuzz: a query source compiles or is refused" {
+test "fuzz: a query source compiles and matches to its end, or is refused" {
     const g = try need("json");
-    try shakedown.check(gpa, g, compilesOrRefuses, .{ .cases = 3000, .seed = 0x9e7 });
+    try shakedown.check(gpa, g, compilesOrRefuses, .{ .cases = 100_000, .seed = 0x9e7 });
 }
 
 /// `eq?` between a pair's key and value holds exactly for the pairs whose

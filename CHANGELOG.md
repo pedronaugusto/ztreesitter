@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- A query with a capture, `+`, `*` or `?` after a group or an alternation that holds predicates alone, as `((#set! x)) @a`, is refused with `error.Syntax` at that suffix.
+- `+` after what can be left out, as `((number)?)+` or `[_*]+`, matches as `*` does, and compiling and matching such a query end.
+- A predicate directly in an alternation, as `[(number) (#set! x)]`, holds for the pattern and is no branch of its own, which matched at every node.
+
 ## [0.2.0] - 2026-12-25
 
 ### Breaking

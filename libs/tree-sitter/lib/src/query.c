@@ -2390,6 +2390,21 @@ static TSQueryError ts_query__parse_predicate(
   return 0;
 }
 
+// The last step of the chain of alternatives that starts at `index`: the first one whose alternative
+// is none, is `end` or beyond, or leads backward. A backward one is a quantifier's loop back to its
+// first step, which the chain has been through.
+static QueryStep *ts_query__last_alternative(TSQuery *self, uint32_t index, uint32_t end) {
+  for (;;) {
+    QueryStep *step = array_get(&self->steps, index);
+    if (
+      step->alternative_index == NONE ||
+      step->alternative_index <= index ||
+      step->alternative_index >= end
+    ) return step;
+    index = step->alternative_index;
+  }
+}
+
 // Read one S-expression pattern from the stream, and incorporate it into
 // the query's internal state machine representation. For nested patterns,
 // this function calls itself recursively.
@@ -2428,6 +2443,7 @@ static TSQueryError ts_query__parse_pattern(
     // Parse each branch, and add a placeholder step in between the branches.
     Array(uint32_t) branch_step_indices = array_new();
     CaptureQuantifiers branch_capture_quantifiers = capture_quantifiers_new();
+    bool has_predicate = false;
     for (;;) {
       uint32_t start_index = self->steps.size;
       TSQueryError e = ts_query__parse_pattern(
@@ -2440,7 +2456,7 @@ static TSQueryError ts_query__parse_pattern(
       );
 
       if (e == PARENT_DONE) {
-        if (stream->next == ']' && branch_step_indices.size > 0) {
+        if (stream->next == ']' && (branch_step_indices.size > 0 || has_predicate)) {
           stream_advance(stream);
           break;
         }
@@ -2450,6 +2466,14 @@ static TSQueryError ts_query__parse_pattern(
         capture_quantifiers_delete(&branch_capture_quantifiers);
         array_delete(&branch_step_indices);
         return e;
+      }
+
+      // A predicate adds no step and holds for the whole pattern wherever it stands: it is no
+      // branch, which would match nothing.
+      if (self->steps.size == start_index) {
+        has_predicate = true;
+        capture_quantifiers_clear(&branch_capture_quantifiers);
+        continue;
       }
 
       if (start_index == starting_step_index) {
@@ -2462,11 +2486,11 @@ static TSQueryError ts_query__parse_pattern(
       array_push(&self->steps, query_step__new(0, depth, false));
       capture_quantifiers_clear(&branch_capture_quantifiers);
     }
-    (void)array_pop(&self->steps);
+    if (branch_step_indices.size > 0) (void)array_pop(&self->steps);
 
     // For all of the branches except for the last one, add the subsequent branch as an
     // alternative, and link the end of the branch to the current end of the steps.
-    for (unsigned i = 0; i < branch_step_indices.size - 1; i++) {
+    for (unsigned i = 0; i + 1 < branch_step_indices.size; i++) {
       uint32_t step_index = *array_get(&branch_step_indices, i);
       uint32_t next_step_index = *array_get(&branch_step_indices, i + 1);
       QueryStep *start_step = array_get(&self->steps, step_index);
@@ -2764,21 +2788,15 @@ static TSQueryError ts_query__parse_pattern(
                 return TSQueryErrorSyntax;
               }
               // Mark this step *and* its alternatives as the last child of the parent.
-              QueryStep *last_child_step = array_get(&self->steps, last_child_step_index);
-              last_child_step->is_last_child = true;
-              if (
-                last_child_step->alternative_index != NONE &&
-                last_child_step->alternative_index < self->steps.size
-              ) {
-                QueryStep *alternative_step = array_get(&self->steps, last_child_step->alternative_index);
-                alternative_step->is_last_child = true;
-                while (
-                  alternative_step->alternative_index != NONE &&
-                  alternative_step->alternative_index < self->steps.size
-                ) {
-                  alternative_step = array_get(&self->steps, alternative_step->alternative_index);
-                  alternative_step->is_last_child = true;
-                }
+              for (uint32_t i = last_child_step_index;;) {
+                QueryStep *last_child_step = array_get(&self->steps, i);
+                last_child_step->is_last_child = true;
+                if (
+                  last_child_step->alternative_index == NONE ||
+                  last_child_step->alternative_index <= i ||
+                  last_child_step->alternative_index >= self->steps.size
+                ) break;
+                i = last_child_step->alternative_index;
               }
             }
 
@@ -2915,6 +2933,15 @@ static TSQueryError ts_query__parse_pattern(
 
   stream_skip_whitespace(stream);
 
+  // A group or an alternation of predicates alone adds no step, so a suffix has none to
+  // repeat or capture.
+  if (
+    self->steps.size == starting_step_index &&
+    (stream->next == '+' || stream->next == '*' || stream->next == '?' || stream->next == '@')
+  ) {
+    return TSQueryErrorSyntax;
+  }
+
   // Parse suffixes modifiers for this pattern
   TSQuantifier quantifier = TSQuantifierOne;
   for (;;) {
@@ -2992,6 +3019,13 @@ static TSQueryError ts_query__parse_pattern(
       repeat_step.alternative_index = starting_step_index;
       repeat_step.is_pass_through = true;
       array_push(&self->steps, repeat_step);
+
+      // Where all that is repeated can be skipped, the skip goes past `repeat_step`, as below:
+      // to it, it would lead back to where it began.
+      step = ts_query__last_alternative(self, starting_step_index, self->steps.size - 1);
+      if (step->alternative_is_skip && step->alternative_index == self->steps.size - 1) {
+        step->alternative_index = self->steps.size;
+      }
       break;
     case TSQuantifierZeroOrMore:
       repeat_step = query_step__new(WILDCARD_SYMBOL, depth, false);
@@ -3003,18 +3037,12 @@ static TSQueryError ts_query__parse_pattern(
       // Stop when `step->alternative_index` is `NONE` or it points to
       // `repeat_step` or beyond. Note that having just been pushed,
       // `repeat_step` occupies slot `self->steps.size - 1`.
-      step = array_get(&self->steps, starting_step_index);
-      while (step->alternative_index != NONE && step->alternative_index < self->steps.size - 1) {
-        step = array_get(&self->steps, step->alternative_index);
-      }
+      step = ts_query__last_alternative(self, starting_step_index, self->steps.size - 1);
       step->alternative_index = self->steps.size;
       step->alternative_is_skip = true;
       break;
     case TSQuantifierZeroOrOne:
-      step = array_get(&self->steps, starting_step_index);
-      while (step->alternative_index != NONE && step->alternative_index < self->steps.size) {
-        step = array_get(&self->steps, step->alternative_index);
-      }
+      step = ts_query__last_alternative(self, starting_step_index, self->steps.size);
       step->alternative_index = self->steps.size;
       step->alternative_is_skip = true;
       break;
@@ -3109,7 +3137,9 @@ TSQuery *ts_query_new(
       if (step->symbol == WILDCARD_SYMBOL && step->depth == 0 && !step->field) {
         QueryStep *second_step = array_get(&self->steps, start_step_index + 1);
         if (second_step->symbol != WILDCARD_SYMBOL && second_step->depth == 1 && !second_step->is_immediate) {
-          wildcard_root_alternative_index = step->alternative_index;
+          if (step->alternative_index != NONE && step->alternative_index > start_step_index) {
+            wildcard_root_alternative_index = step->alternative_index;
+          }
           start_step_index += 1;
           step = second_step;
         }
@@ -3140,8 +3170,9 @@ TSQuery *ts_query_new(
       }
 
       // If there are alternatives or options at the root of the pattern,
-      // then add multiple entries to the pattern map.
-      if (step->alternative_index != NONE) {
+      // then add multiple entries to the pattern map. A quantifier's loop back leads
+      // to steps that have theirs.
+      if (step->alternative_index != NONE && step->alternative_index > start_step_index) {
         start_step_index = step->alternative_index;
       } else if (wildcard_root_alternative_index != NONE) {
         start_step_index = wildcard_root_alternative_index;
