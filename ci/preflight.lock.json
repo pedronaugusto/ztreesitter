@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "measured": {
+    "legs_seconds": {
+      "ReleaseSafe": 73,
+      "ReleaseFast": 64,
+      "hardened": 20,
+      "coverage": 9
+    },
+    "options_seconds": {
+      "sanitize_c=true": 251,
+      "sanitize_c=false": 251
+    }
+  }
+}

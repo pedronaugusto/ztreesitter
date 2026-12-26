@@ -28,14 +28,16 @@ const Work = struct {
     docs: std.ArrayList(ts.Range) = .empty,
 
     fn parse(w: *Work, units: u64) Error!void {
-        for (0..units) |_| {
+        var done: u64 = 0;
+        while (done < units) : (done += 1) {
             var tree = try w.parser.parse(w.io, .{ .slice = w.text }, null, .{});
             tree.deinit();
         }
     }
 
     fn tagged(w: *Work, units: u64) Error!void {
-        for (0..units) |_| {
+        var done: u64 = 0;
+        while (done < units) : (done += 1) {
             w.out.clearRetainingCapacity();
             w.docs.clearRetainingCapacity();
             var tree = try w.parser.parse(w.io, .{ .slice = w.text }, null, .{});
