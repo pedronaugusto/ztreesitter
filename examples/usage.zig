@@ -1,21 +1,23 @@
 const std = @import("std");
 const ts = @import("ztreesitter");
-const grammars = @import("grammars"); // made by addGrammars, see Install
+const grammars = @import("grammars"); // made by addGrammars in build.zig
 
 pub fn main(init: std.process.Init) !void {
     var buffer: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
     const out = &stdout.interface;
     if (@hasDecl(grammars, "zig")) {
-        try run(init.gpa, init.io, out);
+        try highlight(init.gpa, init.io, out);
     } else {
         try out.writeAll("usage: built without the zig grammar\n");
     }
     try out.flush();
 }
 
-fn run(gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer) !void {
-    // --- README:usage ---
+// --- README:usage ---
+
+/// Each highlighted piece of a Zig source, a line each: its capture and its text.
+fn highlight(gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer) !void {
     const zig = &grammars.zig;
     const source = "pub fn add(a: u32, b: u32) u32 {\n    return a + b;\n}\n";
 
@@ -41,5 +43,5 @@ fn run(gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer) !void {
         const name = query.captureName(event.capture().index);
         try out.print("{s:<24} {s}\n", .{ name, event.node().text(source) });
     }
-    // --- README:usage ---
 }
+// --- README:usage ---

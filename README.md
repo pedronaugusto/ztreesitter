@@ -8,39 +8,58 @@ nvim-treesitter pins, each compiled only when a program names it.
 
 ## Usage
 
-The block below is a region of [`examples/usage.zig`](examples/usage.zig),
-which `zig build test` builds and runs. preflight's docs check keeps the two
-the same; `zig build docs -- usage` prints the block.
+In `build.zig`, a program adds two modules: ztreesitter's, and the one
+`addGrammars` makes of the grammars it names, `zig` for the code below:
+
+```zig
+// At the top of build.zig:
+const ztreesitter = @import("ztreesitter");
+
+// In build(), where exe is the program:
+const ts_dep = b.dependency("ztreesitter", .{ .target = target, .optimize = optimize });
+exe.root_module.addImport("ztreesitter", ts_dep.module("ztreesitter"));
+if (ztreesitter.addGrammars(b, ts_dep, &.{"zig"}, .{})) |grammars| {
+    exe.root_module.addImport("grammars", grammars);
+}
+```
+
+In the program, from [`examples/usage.zig`](examples/usage.zig),
+which `zig build test` builds and runs (preflight's docs check keeps the two
+the same; `zig build docs -- usage` prints the block):
 
 <!-- BEGIN GENERATED zig build docs -- usage -->
 ```zig
+const std = @import("std");
 const ts = @import("ztreesitter");
-const grammars = @import("grammars"); // made by addGrammars, see Install
+const grammars = @import("grammars"); // made by addGrammars in build.zig
 
-const zig = &grammars.zig;
-const source = "pub fn add(a: u32, b: u32) u32 {\n    return a + b;\n}\n";
+/// Each highlighted piece of a Zig source, a line each: its capture and its text.
+fn highlight(gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer) !void {
+    const zig = &grammars.zig;
+    const source = "pub fn add(a: u32, b: u32) u32 {\n    return a + b;\n}\n";
 
-var parser: ts.Parser = .init();
-defer parser.deinit();
-try parser.setLanguage(zig.language());
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    try parser.setLanguage(zig.language());
 
-// The text stays the caller's. `parse` is a cancellation point on `io`
-// and can stop at a deadline and resume.
-var tree = try parser.parse(io, .{ .slice = source }, null, .{});
-defer tree.deinit();
+    // The text stays the caller's. `parse` is a cancellation point on `io`
+    // and can stop at a deadline and resume.
+    var tree = try parser.parse(io, .{ .slice = source }, null, .{});
+    defer tree.deinit();
 
-// Queries come with the grammar, each in the dialect it was written in.
-const highlights = zig.queries.highlights.?;
-var query: ts.Query = try .init(gpa, zig.language(), highlights.text, .{ .dialect = highlights.dialect });
-defer query.deinit();
+    // Queries come with the grammar, each in the dialect it was written in.
+    const highlights = zig.queries.highlights.?;
+    var query: ts.Query = try .init(gpa, zig.language(), highlights.text, .{ .dialect = highlights.dialect });
+    defer query.deinit();
 
-// A cursor is reusable, and evaluates predicates without allocating.
-var cursor: ts.QueryCursor = try .init(gpa);
-defer cursor.deinit();
-var captures = cursor.captures(io, &query, tree.rootNode(), .{ .slice = source }, .{});
-while (try captures.next()) |event| {
-    const name = query.captureName(event.capture().index);
-    try out.print("{s:<24} {s}\n", .{ name, event.node().text(source) });
+    // A cursor is reusable, and evaluates predicates without allocating.
+    var cursor: ts.QueryCursor = try .init(gpa);
+    defer cursor.deinit();
+    var captures = cursor.captures(io, &query, tree.rootNode(), .{ .slice = source }, .{});
+    while (try captures.next()) |event| {
+        const name = query.captureName(event.capture().index);
+        try out.print("{s:<24} {s}\n", .{ name, event.node().text(source) });
+    }
 }
 ```
 <!-- END GENERATED -->
@@ -55,18 +74,7 @@ each grammar it catalogues as a lazy dependency, fetched only when a program nam
 zig fetch --save git+https://github.com/pedronaugusto/ztreesitter
 ```
 
-In `build.zig`, the application names its grammars once:
-
-```zig
-const ztreesitter = @import("ztreesitter");
-
-const ts_dep = b.dependency("ztreesitter", .{ .target = target, .optimize = optimize });
-exe.root_module.addImport("ztreesitter", ts_dep.module("ztreesitter"));
-if (ztreesitter.addGrammars(b, ts_dep, &.{ "zig", "c", "swift" }, .{})) |grammars| {
-    exe.root_module.addImport("grammars", grammars);
-}
-```
-
+The application names its grammars once, in its `build.zig` ([Usage](#usage)).
 `addGrammars` requests each grammar's lazy dependency, so only named grammars
 are fetched, and returns null on the first configure pass while they are.
 The module it returns has one `ts.Grammar` per grammar (`grammars.zig`,

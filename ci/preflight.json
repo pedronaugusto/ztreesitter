@@ -27,6 +27,7 @@
       "source": "examples/usage.zig",
       "region": "usage",
       "imports": [
+        "std",
         "ts",
         "grammars"
       ]
