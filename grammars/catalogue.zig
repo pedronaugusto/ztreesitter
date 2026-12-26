@@ -2,10 +2,15 @@
 //! nvim-treesitter 910fdf6f49e9dee7e7257c7d11a76b040fdfb9de, Helix ba40e547426b0f9896c8bdc699a4ab11f2b37dbc, tree-sitter 0.27.1.
 const schema = @import("schema.zig");
 
+/// The nvim-treesitter commit whose list of parsers and queries this was made from.
 pub const nvim_treesitter_commit = "910fdf6f49e9dee7e7257c7d11a76b040fdfb9de";
+/// The Helix commit the queries taken from Helix are read at.
 pub const helix_commit = "ba40e547426b0f9896c8bdc699a4ab11f2b37dbc";
+/// The tree-sitter release whose CLI made the parsers this repository generates.
 pub const runtime_version = "0.27.1";
 
+/// Every grammar, by name: where its sources are, at which commit, under which
+/// licence, and what is known of it.
 pub const grammars: []const schema.Grammar = &.{
     .{
         .name = "ada",

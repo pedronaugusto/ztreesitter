@@ -31,6 +31,8 @@ const Range = types.Range;
 
 pub const Role = enum { definition, reference };
 
+/// A definition or a reference found in a text: what kind of thing it is, its
+/// name, and where it stands.
 pub const Tag = struct {
     role: Role,
     /// The part after `definition.` or `reference.`: `function`, `class`,
@@ -49,6 +51,7 @@ pub const Tag = struct {
     pattern: u16,
 };
 
+/// What a `Tags` reads beside the tags query.
 pub const InitOptions = struct {
     /// The grammar's locals query, for `(#is-not? local)`.
     locals: ?language_mod.QueryText = null,

@@ -87,6 +87,7 @@ pub const InputEdit = extern struct {
     }
 };
 
+/// How a text's bytes are read. Every offset is in bytes, whichever it is.
 pub const Encoding = enum {
     utf8,
     utf16le,

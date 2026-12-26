@@ -398,6 +398,7 @@ pub const Matches = struct {
     }
 };
 
+/// One capture, given in the order of the text, with the match it is part of.
 pub const CaptureEvent = struct {
     match: Match,
     /// Which of `match.captures` this event is.

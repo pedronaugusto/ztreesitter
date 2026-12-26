@@ -56,11 +56,13 @@ pub const Layer = struct {
     depth: u8,
 };
 
+/// How deep injections may nest.
 pub const Options = struct {
     /// Layers this deep resolve no injections of their own.
     max_depth: u8 = 8,
 };
 
+/// How long an `update` may take.
 pub const UpdateOptions = struct {
     /// Stop with `error.Paused` once this time has passed. A later `update`
     /// parses that layer again, from its old tree.

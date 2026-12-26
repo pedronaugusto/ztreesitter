@@ -6,7 +6,9 @@
 //! `Parser`) and in snake case on constants. Handles that the header documents as required are
 //! non-optional pointers; results that can be NULL are optional.
 
+/// The newest ABI version of a `parser.c` this runtime reads.
 pub const language_version = 15;
+/// The oldest ABI version of a `parser.c` this runtime reads.
 pub const min_compatible_language_version = 13;
 
 pub const StateId = u16;

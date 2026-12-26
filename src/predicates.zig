@@ -312,6 +312,8 @@ pub const Scratch = struct {
     other: [scratch_size]u8,
 };
 
+/// A node a query's pattern captured, and which of the query's capture names it
+/// was captured under.
 pub const Capture = extern struct {
     node: Node,
     index: u32,

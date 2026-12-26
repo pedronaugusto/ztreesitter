@@ -7,6 +7,7 @@ const types = @import("types.zig");
 const tree = @import("tree.zig");
 const language_mod = @import("language.zig");
 
+/// How long a parse may take.
 pub const ParseOptions = struct {
     /// Stop with `error.Paused` once this time has passed. Calling `parse`
     /// again with the same input and old tree resumes where it stopped.
