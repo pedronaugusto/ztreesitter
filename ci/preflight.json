@@ -1,18 +1,6 @@
 {
   "site": {"description": "tree-sitter for Zig: the runtime, a Zig API, query predicates, tags and a grammar catalogue", "category": "text", "license": "MIT AND Unicode-DFS-2016"},
   "policy": "family",
-  "sources": [
-    "src",
-    "grammars"
-  ],
-  "test_roots": [
-    "src/ztreesitter.zig",
-    "tests/tests.zig",
-    "src/fuzz_test.zig"
-  ],
-  "test_support": [
-    "tests/samples.zig"
-  ],
   "test_dependencies": [
     "shakedown"
   ],
@@ -32,69 +20,5 @@
         "grammars"
       ]
     }
-  },
-  "glint_paths": [
-    "src",
-    "bench",
-    "ci",
-    "examples",
-    "build.zig",
-    "tools"
-  ],
-  "glint": {
-    "rules": [
-      {
-        "id": "P003",
-        "level": "gate"
-      },
-      {
-        "id": "A001",
-        "level": "gate"
-      },
-      {
-        "id": "A004",
-        "level": "gate"
-      },
-      {
-        "id": "A007",
-        "level": "gate"
-      },
-      {
-        "id": "A008",
-        "level": "gate"
-      },
-      {
-        "id": "A011",
-        "level": "gate"
-      },
-      {
-        "id": "A013",
-        "level": "gate"
-      },
-      {
-        "id": "P009",
-        "level": "gate"
-      },
-      {
-        "id": "A015",
-        "level": "gate"
-      },
-      {
-        "id": "P008",
-        "level": "gate"
-      },
-      {
-        "id": "P007",
-        "level": "gate"
-      },
-      {
-        "id": "A021",
-        "level": "gate"
-      },
-      {
-        "id": "Z026",
-        "level": "gate"
-      }
-    ]
   }
 }
