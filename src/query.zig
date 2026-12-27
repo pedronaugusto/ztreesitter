@@ -446,7 +446,9 @@ pub const Captures = struct {
     }
 };
 
-const Progress = struct {
+/// What a cursor's iteration asks between the runtime's steps: whether it is
+/// canceled, and whether its deadline has passed.
+pub const Progress = struct {
     io: ?std.Io = null,
     deadline: ?std.Io.Clock.Timestamp = null,
     /// Why `check` stopped the runtime, until `take` tells it.

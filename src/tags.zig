@@ -59,6 +59,35 @@ pub const InitOptions = struct {
 
 pub const CollectError = query_mod.IterateError || error{OutOfMemory};
 
+/// What a capture of the tags query stands for, by its name.
+pub const Meaning = union(enum) {
+    none,
+    name,
+    doc,
+    tag: struct { role: Role, kind: []const u8 },
+};
+
+/// What a tags pattern's directives and assertions ask.
+pub const Pattern = struct {
+    /// `select-adjacent!`: keep the docs that end on the line above
+    /// this capture's node, or above another kept doc.
+    adjacent: ?u32 = null,
+    /// `strip!`: removed from each doc node's text.
+    strip: ?regex.Program = null,
+    /// `(#is-not? local)`.
+    non_local: bool = false,
+};
+
+/// A compiled locals query, and what its captures and patterns mean.
+pub const Locals = struct {
+    query: Query,
+    scope: ?u32,
+    /// By capture index: a definition capture.
+    definition: []bool,
+    /// By pattern: its scopes show their parents' definitions.
+    inherits: []bool,
+};
+
 /// A compiled tags query, what each of its captures and patterns means, and
 /// the locals query. Immutable, so one serves any number of threads, each
 /// with its own `QueryCursor`.
@@ -67,33 +96,6 @@ pub const Tags = struct {
     meaning: []Meaning,
     patterns: []Pattern,
     locals: ?Locals,
-
-    const Meaning = union(enum) {
-        none,
-        name,
-        doc,
-        tag: struct { role: Role, kind: []const u8 },
-    };
-
-    /// What a tags pattern's directives and assertions ask.
-    const Pattern = struct {
-        /// `select-adjacent!`: keep the docs that end on the line above
-        /// this capture's node, or above another kept doc.
-        adjacent: ?u32 = null,
-        /// `strip!`: removed from each doc node's text.
-        strip: ?regex.Program = null,
-        /// `(#is-not? local)`.
-        non_local: bool = false,
-    };
-
-    const Locals = struct {
-        query: Query,
-        scope: ?u32,
-        /// By capture index: a definition capture.
-        definition: []bool,
-        /// By pattern: its scopes show their parents' definitions.
-        inherits: []bool,
-    };
 
     pub fn init(gpa: std.mem.Allocator, lang: language_mod.Language, text: language_mod.QueryText, options: InitOptions) Query.Error!Tags {
         var query = try Query.init(gpa, lang, text.text, .{ .dialect = text.dialect });
@@ -340,7 +342,7 @@ const Scopes = struct {
     /// The whole text is a scope that inherits nothing, as in tags.rs.
     const whole: Scope = .{ .range = .everything, .inherits = false, .found = 0 };
 
-    fn collect(s: *Scopes, arena: std.mem.Allocator, io: std.Io, l: *const Tags.Locals, cursor: *query_mod.Cursor, root: Node, input: types.Input) CollectError!void {
+    fn collect(s: *Scopes, arena: std.mem.Allocator, io: std.Io, l: *const Locals, cursor: *query_mod.Cursor, root: Node, input: types.Input) CollectError!void {
         try s.list.append(arena, whole);
         var definitions: std.ArrayList(Definition) = .empty;
         var matches = cursor.matches(io, &l.query, root, input, .{});
