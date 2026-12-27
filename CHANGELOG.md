@@ -8,7 +8,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The vendored runtime is tree-sitter 0.27.3 (`runtime_version`). A text with characters its grammar does not know can parse to another tree with errors: each such character skipped costs what any skipped token does.
 - Every name a module exports has a doc comment.
+
+### Fixed
+
+- `Node.hasError` is true for an error node without children, as for the character `!` in JSON, where it was false.
+- `TreeCursor.gotoPreviousSibling` walks back over every sibling, where it stopped at the 256th child of a node, the 512th and so on.
+- `TreeCursor.descendantIndex` is right after `TreeCursor.gotoPreviousSibling`.
+- `Node.firstNamedChildForByte` finds a named child that comes after an anonymous one with children of its own, where it could return null.
+- `Language.symbolForName` finds a symbol by its whole name alone: a beginning of `ERROR`, the empty name too, was taken for the error symbol. A query with `(ERR)` compiled as `(ERROR)` by that mistake and is refused with `error.NodeType` now: write `(ERROR)`.
+- `Language.symbolForName` and `Language.fieldId` return null for a name with a NUL in it, where they read past the end of a shorter name.
+- `Tree.changedRanges` leaves out no change inside a node that keeps its kind, start and size.
+- A text parsed again after an edit has the tree a fresh parse gives in more cases: at a keyword or a reserved word, at a missing token, around comments and heredocs, at the end of the text, and with an external scanner.
 
 ## [0.2.1] - 2026-12-26
 

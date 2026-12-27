@@ -64,7 +64,7 @@ pub const InjectionResolver = layers.Resolver;
 /// This package's version, from `build.zig.zon`.
 pub const version = options.ztreesitter_version;
 /// The vendored runtime's version.
-pub const runtime_version = "0.27.1";
+pub const runtime_version = "0.27.3";
 /// The ABI versions of `parser.c` this runtime reads.
 pub const min_language_version = c.min_compatible_language_version;
 pub const max_language_version = c.language_version;

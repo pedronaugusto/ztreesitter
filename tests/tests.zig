@@ -90,6 +90,80 @@ test "a symbol a grammar does not have has no name and no type" {
     }
 }
 
+test "a name finds its symbol or field whole: no part of one, none with a NUL and more after it" {
+    const g = try need("c");
+    const lang = g.language();
+    for ([_][]const u8{ "", "ERR", "ERRO", "ERROR\x00", "ERRORS", "number_literal\x00s", "number" }) |name|
+        try expect.equal(@as(?u16, null), lang.symbolForName(name, true));
+    try std.testing.expect(lang.symbolForName("ERROR", true) != null);
+    try std.testing.expect(lang.symbolForName("number_literal", true) != null);
+    try std.testing.expect(lang.fieldId("body") != null);
+    for ([_][]const u8{ "", "bod", "body\x00", "body\x00s" }) |name|
+        try expect.equal(@as(?u16, null), lang.fieldId(name));
+    try std.testing.expectError(error.NodeType, ts.Query.init(gpa, lang, "(ERR) @e", .{ .dialect = .tree_sitter }));
+}
+
+test "an error node without children has an error" {
+    const g = try need("json");
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, "!");
+    defer tree.deinit();
+    const outer = tree.rootNode().child(0).?;
+    try std.testing.expect(outer.isError() and outer.hasError());
+    const leaf = outer.child(0).?;
+    try std.testing.expect(leaf.isError());
+    try expect.equal(@as(u32, 0), leaf.childCount());
+    try std.testing.expect(leaf.hasError());
+}
+
+test "a cursor walks back over every sibling, past 256 of them, as it walked forward" {
+    const g = try need("c");
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    const count = 600;
+    const comments: [count][5]u8 = @splat("// a\n".*);
+    var tree = try parse(&parser, g, std.mem.asBytes(&comments));
+    defer tree.deinit();
+    const root = tree.rootNode();
+    try expect.equal(@as(u32, count), root.childCount());
+    var cursor: ts.TreeCursor = .init(root);
+    defer cursor.deinit();
+    try std.testing.expect(cursor.gotoLastChild());
+    var i: u32 = count;
+    while (i > 0) {
+        i -= 1;
+        try std.testing.expect(cursor.node().eql(root.child(i).?));
+        try expect.equal(i > 0, cursor.gotoPreviousSibling());
+    }
+}
+
+test "a cursor that walks back knows which descendant it is on" {
+    const g = try need("json");
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, "[1,2]");
+    defer tree.deinit();
+    var cursor: ts.TreeCursor = .init(tree.rootNode());
+    defer cursor.deinit();
+    try std.testing.expect(cursor.gotoFirstChild() and cursor.gotoLastChild());
+    for ([_]u32{ 6, 5, 4, 3, 2 }) |index| {
+        try expect.equal(index, cursor.descendantIndex());
+        try expect.equal(index > 2, cursor.gotoPreviousSibling());
+    }
+}
+
+test "the first named child at a byte is found past anonymous ones that hold none" {
+    const g = try need("c");
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, "for (;;);");
+    defer tree.deinit();
+    const loop = tree.rootNode().namedChild(0).?;
+    const body = loop.childByFieldName("body").?;
+    try std.testing.expect(loop.firstNamedChildForByte(0).?.eql(body));
+}
+
 test "every selected grammar is in the catalogue under its own name" {
     for (grammars.list) |g| {
         const entry = for (catalogue.grammars) |e| {
@@ -182,6 +256,38 @@ test "incremental: changed ranges cover a renamed identifier" {
     defer changed.deinit();
     try std.testing.expect(changed.items.len >= 1);
     try std.testing.expect(changed.items[0].start_byte <= 15 and changed.items[changed.items.len - 1].end_byte >= 20);
+}
+
+test "incremental: changed ranges cover what nests deeper though the node around it keeps its extent" {
+    const g = try need("c");
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    try parser.setLanguage(g.language());
+    const text = "void f() { if (a) { x(); } else if (b) { y(); } else if (c) { z(); } else { w(); } }";
+    const hidden = "} else if (c) {";
+    const start: u32 = @intCast(std.mem.find(u8, text, hidden).?);
+    const end: u32 = @intCast(start + hidden.len);
+    const last: u32 = @intCast(std.mem.find(u8, text, "else { w(); }").? + "else { w(); }".len);
+    try parser.setIncludedRanges(&.{ onOneLine(0, start), onOneLine(end, text.len) });
+    var old = try parser.parse(io, .{ .slice = text }, null, .{});
+    defer old.deinit();
+    try parser.setIncludedRanges(&.{});
+    var new = try parser.parse(io, .{ .slice = text }, &old, .{});
+    defer new.deinit();
+    var changed = ts.Tree.changedRanges(old, new);
+    defer changed.deinit();
+    try expect.equal(@as(usize, 1), changed.items.len);
+    try expect.equal(start, changed.items[0].start_byte);
+    try expect.equal(last, changed.items[0].end_byte);
+}
+
+fn onOneLine(start: u32, end: u32) ts.Range {
+    return .{
+        .start_byte = start,
+        .end_byte = end,
+        .start_point = .{ .row = 0, .column = start },
+        .end_point = .{ .row = 0, .column = end },
+    };
 }
 
 test "a reader input parses the same tree as a slice" {

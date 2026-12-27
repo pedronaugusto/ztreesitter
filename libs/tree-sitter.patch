@@ -1,9 +1,9 @@
-ztreesitter's changes to tree-sitter v0.27.1 (10eb5ac119eec9cb4267a8e035066473983f5f3a).
+ztreesitter's changes to tree-sitter v0.27.3 (a1e07467b9bcfffe154936c496450ef0f7c0e80a).
 Each is described in UPSTREAM.md; zig build check-vendor applies this file to
 upstream's commit and compares the result with libs/tree-sitter.
 
 diff --git a/lib/src/query.c b/lib/src/query.c
-index 5f6e284..87e5e4c 100644
+index 3aef4bb1..fd3e3364 100644
 --- a/lib/src/query.c
 +++ b/lib/src/query.c
 @@ -2390,6 +2390,21 @@ static TSQueryError ts_query__parse_predicate(
@@ -69,8 +69,8 @@ index 5f6e284..87e5e4c 100644
  
      // For all of the branches except for the last one, add the subsequent branch as an
      // alternative, and link the end of the branch to the current end of the steps.
--    for (unsigned i = 0; i < branch_step_indices.size - 1; i++) {
-+    for (unsigned i = 0; i + 1 < branch_step_indices.size; i++) {
+-    for (uint32_t i = 0; i < branch_step_indices.size - 1; i++) {
++    for (uint32_t i = 0; i + 1 < branch_step_indices.size; i++) {
        uint32_t step_index = *array_get(&branch_step_indices, i);
        uint32_t next_step_index = *array_get(&branch_step_indices, i + 1);
        QueryStep *start_step = array_get(&self->steps, step_index);

@@ -202,9 +202,9 @@ bool ts_language_is_reserved_word(
 ) {
   TSLexerMode lex_mode = ts_language_lex_mode_for_state(self, state);
   if (lex_mode.reserved_word_set_id > 0) {
-    unsigned start = lex_mode.reserved_word_set_id * self->max_reserved_word_set_size;
-    unsigned end = start + self->max_reserved_word_set_size;
-    for (unsigned i = start; i < end; i++) {
+    uint32_t start = (uint32_t)lex_mode.reserved_word_set_id * self->max_reserved_word_set_size;
+    uint32_t end = start + self->max_reserved_word_set_size;
+    for (uint32_t i = start; i < end; i++) {
       if (self->reserved_words[i] == symbol) return true;
       if (self->reserved_words[i] == 0) break;
     }
@@ -281,13 +281,13 @@ TSSymbol ts_language_symbol_for_name(
   uint32_t length,
   bool is_named
 ) {
-  if (is_named && !strncmp(string, "ERROR", length)) return ts_builtin_sym_error;
+  if (is_named && length == 5 && !strncmp(string, "ERROR", length)) return ts_builtin_sym_error;
   uint16_t count = (uint16_t)ts_language_symbol_count(self);
   for (TSSymbol i = 0; i < count; i++) {
     TSSymbolMetadata metadata = ts_language_symbol_metadata(self, i);
     if ((!metadata.visible && !metadata.supertype) || metadata.named != is_named) continue;
     const char *symbol_name = self->symbol_names[i];
-    if (!strncmp(symbol_name, string, length) && !symbol_name[length]) {
+    if (!strncmp(symbol_name, string, length) && strlen(symbol_name) == length) {
       return self->public_symbol_map[i];
     }
   }
@@ -331,7 +331,7 @@ TSFieldId ts_language_field_id_for_name(
   for (TSSymbol i = 1; i < count + 1; i++) {
     switch (strncmp(name, self->field_names[i], name_length)) {
       case 0:
-        if (self->field_names[i][name_length] == 0) return i;
+        if (strlen(self->field_names[i]) == name_length) return i;
         break;
       case -1:
         return 0;
