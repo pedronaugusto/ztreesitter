@@ -1592,6 +1592,10 @@ fn catalogue(ctx: *github.Context, o: Options) !u8 {
     return 0;
 }
 
+test {
+    _ = symbol_index; // its tests run with these
+}
+
 test "a generated mirror is written only under a ref that names its generator" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
