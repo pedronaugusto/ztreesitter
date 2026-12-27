@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-27
+
 ### Changed
 
 - The vendored runtime is tree-sitter 0.27.3 (`runtime_version`). A text with characters its grammar does not know can parse to another tree with errors: each such character skipped costs what any skipped token does.
