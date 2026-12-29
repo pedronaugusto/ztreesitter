@@ -116,6 +116,8 @@ pub const Node = extern struct {
         return c.ts_node_child_count(n.raw);
     }
 
+    /// The child at `index`, counted from the first each time: to go over them
+    /// all, `TreeCursor.children` goes once.
     pub fn child(n: Node, index: u32) ?Node {
         return wrap(c.ts_node_child(n.raw, index));
     }

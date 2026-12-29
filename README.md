@@ -145,7 +145,7 @@ describe definitions only.
 | `Parser` | one thread at a time; `setLanguage`, `setIncludedRanges`, `parse`, `reset` |
 | `Tree` | owns a `TSTree`; `copy` for another thread, `edit`, `changedRanges`, `includedRanges` |
 | `Node` | a value borrowing its tree; kind, positions, navigation, `text` |
-| `TreeCursor` | the cheapest walk of a tree |
+| `TreeCursor` | the cheapest walk of a tree; `children`, `namedChildren` and `childrenByFieldName` iterate a node's |
 | `Query` | compiled once with its predicates, shared across threads |
 | `QueryCursor` | one thread; `matches` and `captures`, filtered by predicates |
 | `Tags` | definitions and references from a tags query, with docs (`select-adjacent!`, `strip!`) and a locals query for `(#is-not? local)` |

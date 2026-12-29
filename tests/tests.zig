@@ -138,6 +138,57 @@ test "a cursor walks back over every sibling, past 256 of them, as it walked for
     }
 }
 
+/// Every node `it` gives, compared with `want`; past the last it stays at its end.
+fn expectChildren(want: []const ts.Node, children: ts.Children) !void {
+    var it = children;
+    for (want) |node| try std.testing.expect(node.eql(it.next() orelse return error.TestUnexpectedResult));
+    for (0..2) |_| try std.testing.expect(it.next() == null);
+}
+
+test "children: all, the named ones and those of a field, as the runtime counts them" {
+    const g = try need("json");
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, "[1, [2], {\"a\": 3}]");
+    defer tree.deinit();
+    const array = tree.rootNode().child(0).?;
+    try std.testing.expectEqualStrings("array", array.kind());
+    // `[` `1` `,` `[2]` `,` `{...}` `]`
+    try expect.equal(@as(u32, 7), array.childCount());
+    var all: [7]ts.Node = undefined;
+    for (&all, 0..) |*node, i| node.* = array.child(@intCast(i)).?;
+    var cursor: ts.TreeCursor = .init(array);
+    defer cursor.deinit();
+    try expectChildren(&all, cursor.children(array));
+    try expectChildren(&.{ all[1], all[3], all[5] }, cursor.namedChildren(array));
+    // A leaf has none, and the cursor serves the next parent after it.
+    try expectChildren(&.{}, cursor.children(all[0]));
+    try expectChildren(&.{}, cursor.childrenByFieldName(array, "no such field"));
+    const pair = all[5].namedChild(0).?;
+    try expectChildren(&.{pair.childByFieldName("key").?}, cursor.childrenByFieldName(pair, "key"));
+    try expectChildren(&.{pair.childByFieldName("value").?}, cursor.childrenByFieldId(pair, g.language().fieldId("value").?));
+    // The cursor stands at the child given, and knows its field.
+    var children = cursor.namedChildren(pair);
+    _ = children.next().?;
+    try std.testing.expectEqualStrings("key", cursor.fieldName().?);
+}
+
+test "children: every child of a field that repeats" {
+    const g = try need("c");
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, "int a, *b, c;");
+    defer tree.deinit();
+    const declaration = tree.rootNode().child(0).?;
+    var cursor: ts.TreeCursor = .init(declaration);
+    defer cursor.deinit();
+    var declarators = cursor.childrenByFieldName(declaration, "declarator");
+    for ([_][]const u8{ "a", "*b", "c" }) |want|
+        try std.testing.expectEqualStrings(want, declarators.next().?.text("int a, *b, c;"));
+    try std.testing.expect(declarators.next() == null);
+    try std.testing.expectEqualStrings("a", declaration.childByFieldName("declarator").?.text("int a, *b, c;"));
+}
+
 test "a cursor that walks back knows which descendant it is on" {
     const g = try need("json");
     var parser: ts.Parser = .init();

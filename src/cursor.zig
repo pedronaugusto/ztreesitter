@@ -85,4 +85,72 @@ pub const TreeCursor = struct {
     pub fn depth(cur: *const TreeCursor) u32 {
         return c.ts_tree_cursor_current_depth(&cur.raw);
     }
+
+    /// The children of `parent` in the order of the text. The iterator moves
+    /// this cursor: one cursor serves any number of parents, one after another,
+    /// and a walk that goes into a child while it iterates needs another.
+    pub fn children(cur: *TreeCursor, parent: node_mod.Node) Children {
+        return .init(cur, parent, .all);
+    }
+
+    /// `children`, the named ones alone.
+    pub fn namedChildren(cur: *TreeCursor, parent: node_mod.Node) Children {
+        return .init(cur, parent, .named);
+    }
+
+    /// `children`, those that are `parent`'s `field` alone: every one of a
+    /// field that repeats, where `Node.childByFieldId` gives the first.
+    pub fn childrenByFieldId(cur: *TreeCursor, parent: node_mod.Node, field: u16) Children {
+        return .init(cur, parent, .{ .field = field });
+    }
+
+    /// `childrenByFieldId` by the field's name: none, for a name that is no
+    /// field of the grammar.
+    pub fn childrenByFieldName(cur: *TreeCursor, parent: node_mod.Node, field: []const u8) Children {
+        return .init(cur, parent, if (parent.language().fieldId(field)) |id| .{ .field = id } else .none);
+    }
+};
+
+/// The children of a node, from `TreeCursor.children` and its like: the walk
+/// goes over them once, however many there are. Between two calls of `next` the
+/// cursor stands at the child last given, so `cursor.fieldName()` is its field.
+pub const Children = struct {
+    cursor: *TreeCursor,
+    which: Which,
+    at: enum { parent, child, end } = .parent,
+
+    /// The children an iteration gives.
+    pub const Which = union(enum) {
+        all,
+        named,
+        /// Those the cursor reports this field for.
+        field: u16,
+        none,
+    };
+
+    fn init(cursor: *TreeCursor, parent: node_mod.Node, which: Which) Children {
+        cursor.reset(parent);
+        return .{ .cursor = cursor, .which = which };
+    }
+
+    /// The next child, or null past the last and at every call after.
+    pub fn next(it: *Children) ?node_mod.Node {
+        if (it.which == .none) return null;
+        while (switch (it.at) {
+            .parent => it.cursor.gotoFirstChild(),
+            .child => it.cursor.gotoNextSibling(),
+            .end => false,
+        }) {
+            it.at = .child;
+            const found = it.cursor.node();
+            switch (it.which) {
+                .all => return found,
+                .named => if (found.isNamed()) return found,
+                .field => |field| if (it.cursor.fieldId() == field) return found,
+                .none => return null,
+            }
+        }
+        it.at = .end;
+        return null;
+    }
 };

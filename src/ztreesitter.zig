@@ -41,6 +41,7 @@ pub const Tree = tree.Tree;
 pub const ChangedRanges = tree.ChangedRanges;
 pub const Node = node.Node;
 pub const TreeCursor = cursor.TreeCursor;
+pub const Children = cursor.Children;
 pub const Query = query.Query;
 pub const QueryDiagnostic = query.Diagnostic;
 pub const QueryCursor = query.Cursor;
