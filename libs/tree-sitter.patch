@@ -3,7 +3,7 @@ Each is described in UPSTREAM.md; zig build check-vendor applies this file to
 upstream's commit and compares the result with libs/tree-sitter.
 
 diff --git a/lib/src/query.c b/lib/src/query.c
-index 3aef4bb1..fd3e3364 100644
+index 3aef4bb1..8d56ba9a 100644
 --- a/lib/src/query.c
 +++ b/lib/src/query.c
 @@ -2390,6 +2390,21 @@ static TSQueryError ts_query__parse_predicate(
@@ -170,8 +170,16 @@ index 3aef4bb1..fd3e3364 100644
        step->alternative_index = self->steps.size;
        step->alternative_is_skip = true;
        break;
-@@ -3102,7 +3137,9 @@ TSQuery *ts_query_new(
-       if (step->symbol == WILDCARD_SYMBOL && step->depth == 0 && !step->field) {
+@@ -3098,11 +3133,15 @@ TSQuery *ts_query_new(
+       // If a pattern has a wildcard at its root, but it has a non-wildcard child,
+       // then optimize the matching process by skipping matching the wildcard.
+       // Later, during the matching process, the query cursor will check that
+-      // there is a parent node, and capture it if necessary.
+-      if (step->symbol == WILDCARD_SYMBOL && step->depth == 0 && !step->field) {
++      // there is a parent node, and capture it if necessary. A wildcard that is captured is
++      // matched as any root is: captured from its child, it would come after the captures
++      // that start between the two.
++      if (step->symbol == WILDCARD_SYMBOL && step->depth == 0 && !step->field && step->capture_ids[0] == NONE) {
          QueryStep *second_step = array_get(&self->steps, start_step_index + 1);
          if (second_step->symbol != WILDCARD_SYMBOL && second_step->depth == 1 && !second_step->is_immediate) {
 -          wildcard_root_alternative_index = step->alternative_index;
@@ -181,7 +189,7 @@ index 3aef4bb1..fd3e3364 100644
            start_step_index += 1;
            step = second_step;
          }
-@@ -3133,8 +3170,9 @@ TSQuery *ts_query_new(
+@@ -3133,8 +3172,9 @@ TSQuery *ts_query_new(
        }
  
        // If there are alternatives or options at the root of the pattern,
@@ -193,7 +201,7 @@ index 3aef4bb1..fd3e3364 100644
          start_step_index = step->alternative_index;
        } else if (wildcard_root_alternative_index != NONE) {
          start_step_index = wildcard_root_alternative_index;
-@@ -4056,10 +4094,8 @@ static inline bool ts_query_cursor__advance(
+@@ -4056,10 +4096,8 @@ static inline bool ts_query_cursor__advance(
        if (self->query_options && self->query_options->progress_callback) {
          self->query_state.current_byte_offset = ts_node_start_byte(ts_tree_cursor_current_node(&self->cursor));
          if (self->query_options->progress_callback(&self->query_state)) {
@@ -206,7 +214,7 @@ index 3aef4bb1..fd3e3364 100644
          }
        }
      }
-@@ -4863,10 +4899,11 @@ bool ts_query_cursor_next_capture(
+@@ -4863,10 +4901,11 @@ bool ts_query_cursor_next_capture(
      }
  
      // If there are no finished matches that are ready to be returned, then

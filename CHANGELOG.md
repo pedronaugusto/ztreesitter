@@ -34,6 +34,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `Language.load` refuses a path with a NUL in it with `error.BadPathName`, where the system read it up to there.
 - `eq?`, `any-of?`, `lua-match?` and `contains?` read a UTF-16 surrogate without its other half as U+FFFD, as `match?` and `Tags.docText` do: `lua-match?` and `contains?` read a node's text past it.
+- `QueryCursor.captures` gives the capture of a wildcard at a pattern's root, `(_ (number)) @a`, at its place in the text, before every capture that starts after it.
 
 ## [0.2.2] - 2026-12-27
 

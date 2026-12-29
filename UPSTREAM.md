@@ -2,7 +2,7 @@
 
 ## The runtime
 
-`libs/tree-sitter` is a copy of the tree-sitter runtime with five changes,
+`libs/tree-sitter` is a copy of the tree-sitter runtime with six changes,
 `libs/tree-sitter.patch` (below).
 
 | | |
@@ -26,14 +26,14 @@ needs wasmtime. The five entry points that exist only with it are excluded by
 name in `src/abi_check.zig`.
 
 Patched: `libs/tree-sitter.patch`, against `v0.27.3`
-(`a1e07467b9bcfffe154936c496450ef0f7c0e80a`), five changes:
+(`a1e07467b9bcfffe154936c496450ef0f7c0e80a`), six changes:
 
 - `lib/src/query.c`, `ts_query__parse_pattern`, line 2886 at `v0.27.3`:
   for a field before a predicate, `(pair key: (#set! x))` on json, the
   field is set on `steps[steps.size]` (an assertion failure in a debug
   build, a write past the array in a release build). The patch returns
   `TSQueryErrorSyntax` at the field name. Unchanged upstream at `master`
-  `c027b123d086f67fcdc2f4cbfb311bf113710eb8`, as the four below are. Test: "a
+  `c027b123d086f67fcdc2f4cbfb311bf113710eb8`, as the five below are. Test: "a
   field before a predicate is a syntax error at the field" in
   `tests/tests.zig`.
 - `lib/src/query.c`, `ts_query__parse_pattern`, line 2911 at `v0.27.3`:
@@ -64,6 +64,14 @@ Patched: `libs/tree-sitter.patch`, against `v0.27.3`
   from the same node, as a parser goes on after its callback stops it. Test:
   "a query past its deadline pauses, then goes on to every match" in
   `tests/tests.zig`.
+- `lib/src/query.c`, `ts_query_new`, line 3102 at `v0.27.3`: a pattern whose
+  root is a wildcard with a child that is none, `(_ (number)) @a`, begins at
+  the child, and takes the root's capture from the child's parent. That
+  capture comes after others that start later, where
+  `ts_query_cursor_next_capture` gives captures in the order of the text. The
+  patch begins a pattern at its wildcard when the wildcard is captured; the
+  matches are the same. Test: "captures come in the order of the text, a
+  wildcard root's too" in `tests/tests.zig`.
 
 Not patched, but replaced at the build: every `strncmp` in `lib/src/lib.c` is
 `src/strncmp.c`'s (`-Dstrncmp=ztreesitter_strncmp`). Zig 0.17's own `strncmp`,

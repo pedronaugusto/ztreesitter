@@ -911,6 +911,26 @@ test "predicates filter matches: Neovim's dialect on the zig highlights" {
     try expect.equal([_]usize{ 1, 1, 1, 2 }, counts);
 }
 
+test "captures come in the order of the text, a wildcard root's too" {
+    const g = try need("json");
+    const text = "[[[]], [], 1]";
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, text);
+    defer tree.deinit();
+    var query: ts.Query = try .init(gpa, g.language(), "(array) @list (_ (number)) @around", .{ .dialect = .tree_sitter });
+    defer query.deinit();
+    var cursor: ts.QueryCursor = try .init(gpa);
+    defer cursor.deinit();
+    var got: std.Io.Writer.Allocating = .init(gpa);
+    defer got.deinit();
+    var captures = cursor.captures(io, &query, tree.rootNode(), .{ .slice = text }, .{});
+    while (try captures.next()) |e| {
+        try got.writer.print("{s} {d}-{d}\n", .{ query.captureName(e.capture().index), e.node().startByte(), e.node().endByte() });
+    }
+    try std.testing.expectEqualStrings("list 0-13\naround 0-13\nlist 1-5\nlist 2-4\nlist 7-9\n", got.written());
+}
+
 /// A reader over `text` in seven-byte chunks, in `encoding`.
 const Chunks = struct {
     reader: ts.Input.Reader,
