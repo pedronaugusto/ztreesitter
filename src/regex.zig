@@ -355,7 +355,7 @@ const Parser = struct {
                 p.pos += 1;
                 return try p.add(.{ .assert = .text_end });
             },
-            '\\' => return try p.escape(),
+            '\\' => return p.escape(),
             '*', '+', '?' => return error.InvalidPattern,
             else => {},
         }
