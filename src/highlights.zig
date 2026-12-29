@@ -537,9 +537,31 @@ const Run = struct {
         range: Range,
         capture: u32,
         pattern: u16,
+        /// Where its node was first captured, among those of a group.
+        place: u32 = 0,
 
-        fn longer(_: void, a: Found, b: Found) bool {
-            return a.range.end_byte > b.range.end_byte;
+        fn byNode(_: void, a: Found, b: Found) bool {
+            if (a.range.end_byte != b.range.end_byte) return a.range.end_byte > b.range.end_byte;
+            return a.node < b.node;
+        }
+
+        fn byPlace(_: void, a: Found, b: Found) bool {
+            if (a.range.end_byte != b.range.end_byte) return a.range.end_byte > b.range.end_byte;
+            return a.place < b.place;
+        }
+
+        /// Order captures that start together: the longest node's first, those
+        /// of one length by their first captures, and a node's together, as
+        /// they were.
+        fn order(group: []Found) void {
+            for (group, 0..) |*f, i| f.place = @intCast(i);
+            std.mem.sort(Found, group, {}, byNode);
+            var first: usize = 0;
+            for (group, 0..) |*f, i| {
+                if (f.node != group[first].node) first = i;
+                f.place = group[first].place;
+            }
+            std.mem.sort(Found, group, {}, byPlace);
         }
     };
 
@@ -672,7 +694,7 @@ const Run = struct {
     /// Turn `group` into highlights, the longest node's first.
     fn settle(run: *Run, it: *Events, h: *const Highlights) error{OutOfMemory}!void {
         const group = run.group.items;
-        std.mem.sort(Found, group, {}, Found.longer);
+        Found.order(group);
         var i: usize = 0;
         while (i < group.len) {
             var n = i + 1;
@@ -689,14 +711,12 @@ const Run = struct {
         const cur = it.cursor;
         const range = group[0].range;
         const use: locals_mod.Scopes.Use = if (h.locals != null) run.scopes.use(it.input, range) else .none;
-        for (group, 0..) |first, k| {
-            const done = for (group[0..k]) |before| {
-                if (before.node == first.node) break true;
-            } else false;
-            if (done) continue;
+        var i: usize = 0;
+        while (i < group.len) {
+            const node = group[i].node;
             var best: ?Held = null;
-            for (group[k..]) |f| {
-                if (f.node != first.node) continue;
+            while (i < group.len and group[i].node == node) : (i += 1) {
+                const f = group[i];
                 if (use != .none and h.patterns[f.pattern].non_local) continue;
                 const highlight = h.names[f.capture] orelse continue;
                 const priority = h.priorityOf(f.pattern, f.capture);
@@ -767,6 +787,16 @@ test "a capture is highlighted as the name with most of its parts, the first of 
     try expect.equal(@as(?u32, null), nameOf("functions", &names));
     try expect.equal(@as(?u32, null), nameOf("comment", &names));
     try expect.equal(@as(?u32, null), nameOf("comment", &.{}));
+}
+
+test "captures that start together are ordered by length, then by their nodes' firsts, a node's together" {
+    const Found = Run.Found;
+    // Its node, where that ends, and its pattern: the captures' own order.
+    const given = [_][3]u16{ .{ 7, 4, 0 }, .{ 9, 8, 1 }, .{ 3, 8, 2 }, .{ 9, 8, 3 }, .{ 7, 4, 4 }, .{ 3, 8, 5 }, .{ 9, 8, 6 }, .{ 5, 9, 7 } };
+    var group: [given.len]Found = undefined;
+    for (&group, given) |*f, g| f.* = .{ .node = g[0], .range = .{ .end_byte = g[1] }, .capture = 0, .pattern = g[2] };
+    Found.order(&group);
+    for (group, [_]u16{ 7, 1, 3, 6, 2, 5, 0, 4 }) |f, pattern| try expect.equal(pattern, f.pattern);
 }
 
 test "a priority that is no number sets none" {
