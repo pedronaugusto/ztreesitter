@@ -1621,6 +1621,10 @@
             .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.6.0#4316d55f13214f2c2ede08677e947c0dd57b1993",
             .hash = "aegis-0.6.0-rsxouhplDwC0BU9owGD90dg7gLVM0sOEkevGPTkI4kAM",
         },
+        .xenoglyph = .{
+            .url = "git+https://github.com/pedronaugusto/xenoglyph?ref=v0.7.0#3190e60975bc8a9c08d324f67b39a3fda305a901",
+            .hash = "xenoglyph-0.7.0-YKXZlavtVAB6pmuN3KbaWMenwpvPO875_wwy9AisxuC3",
+        },
     },
     .paths = .{
         "build.zig",
