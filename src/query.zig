@@ -453,6 +453,13 @@ pub const Captures = struct {
         if (it.cursor.progress.take()) |err| return err;
         return null;
     }
+
+    /// Give no more captures of `match`, one of the last event's or an earlier
+    /// one's. Its `captures` are no longer to be read. Nothing, for a match
+    /// whose captures have all been given.
+    pub fn remove(it: *Captures, match: Match) void {
+        c.ts_query_cursor_remove_match(it.cursor.raw, match.id);
+    }
 };
 
 /// What a cursor's iteration asks between the runtime's steps: whether it is

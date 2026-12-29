@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Highlights`, `HighlightCursor` and what they take and give (`HighlightEvent`, `HighlightEvents`, `HighlightOptions`, `HighlightsOptions`, `HighlightResolver`): where a document's highlights start and end, over any number of layers in one pass, pulled by the caller and resumed after a deadline. `docs/design.md` says where they differ from the `tree-sitter-highlight` crate's.
 - `Layer.alone`: one tree as the only layer of its text.
 - `QueryCursor.initBeside`: a cursor that shares another's memory for predicates.
+- `Captures.remove`, on what `QueryCursor.captures` returns: the captures a match has still to give are not given.
 - `Position.edit` and `Range.edit`: move a position or a range a program keeps with an edit of the text.
 - `Node.id`: a number that tells a node from every other of its tree.
 

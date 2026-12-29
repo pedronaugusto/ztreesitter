@@ -523,6 +523,28 @@ test "a query past its deadline pauses, then goes on to every match" {
     try expect.equalSlices(u32, whole.list.items, extended.list.items);
 }
 
+test "a match removed from a capture iteration gives no more captures, and the others all theirs" {
+    const g = try need("json");
+    const text = "{\"a\": 1, \"b\": 2, \"c\": 3}";
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, text);
+    defer tree.deinit();
+    var query = try ts.Query.init(gpa, g.language(), "(pair key: (string) @key value: (number) @value)", .{ .dialect = .tree_sitter });
+    defer query.deinit();
+    var cursor = try ts.QueryCursor.init(gpa);
+    defer cursor.deinit();
+    var captures = cursor.captures(io, &query, tree.rootNode(), .{ .slice = text }, .{});
+    for ([_][]const u8{ "\"a\"", "\"b\"", "2", "\"c\"", "3" }) |want| {
+        const event = (try captures.next()).?;
+        const got = event.node().text(text);
+        try std.testing.expectEqualStrings(want, got);
+        // The first at its key, the last when it has nothing left to give.
+        if (std.mem.eql(u8, got, "\"a\"") or std.mem.eql(u8, got, "3")) captures.remove(event.match);
+    }
+    try std.testing.expect(try captures.next() == null);
+}
+
 test "a canceled parse stops with error.Canceled" {
     const g = try need("c");
     var parser: ts.Parser = .init();
