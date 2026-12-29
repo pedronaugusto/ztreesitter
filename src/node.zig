@@ -23,6 +23,15 @@ pub const Node = extern struct {
         return if (c.ts_node_is_null(raw)) null else .{ .raw = raw };
     }
 
+    /// The node's address in its tree: another for every node of one tree. A
+    /// parse that reuses a node of the old tree keeps the ids of all below it,
+    /// and the node's own where it reuses the node's parent too. Once a tree is
+    /// gone, or edited, its addresses may be other nodes': an id names a node
+    /// for as long as the node itself is good.
+    pub fn id(n: Node) usize {
+        return @intFromPtr(n.raw.id);
+    }
+
     /// The node's kind, as the grammar names it (`function_definition`, `{`).
     pub fn kind(n: Node) []const u8 {
         return std.mem.span(c.ts_node_type(n.raw));

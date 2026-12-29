@@ -189,6 +189,33 @@ test "children: every child of a field that repeats" {
     try std.testing.expectEqualStrings("a", declaration.childByFieldName("declarator").?.text("int a, *b, c;"));
 }
 
+test "a node's id is its own in the tree, however the node is reached, and lasts a parse that reuses it" {
+    const g = try need("json");
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, "[10, [20], 30]");
+    defer tree.deinit();
+    var ids: std.AutoHashMapUnmanaged(usize, void) = .empty;
+    defer ids.deinit(gpa);
+    const root = tree.rootNode();
+    var cursor: ts.TreeCursor = .init(root);
+    defer cursor.deinit();
+    for (0..root.descendantCount()) |i| {
+        cursor.reset(root);
+        cursor.gotoDescendant(@intCast(i));
+        const slot = try ids.getOrPut(gpa, cursor.node().id());
+        try std.testing.expect(!slot.found_existing);
+    }
+    const array = root.child(0).?;
+    try expect.equal(array.id(), root.descendantForByteRange(0, 14).?.id());
+    // The last number changed: `[20]` is reused, and what is in it with it.
+    const inner = array.namedChild(1).?.namedChild(0).?.id();
+    tree.edit(.{ .start_byte = 11, .old_end_byte = 13, .new_end_byte = 13, .start_point = .{ .column = 11 }, .old_end_point = .{ .column = 13 }, .new_end_point = .{ .column = 13 } });
+    var next = try parser.parseSlice("[10, [20], 31]", &tree);
+    defer next.deinit();
+    try expect.equal(inner, next.rootNode().child(0).?.namedChild(1).?.namedChild(0).?.id());
+}
+
 test "a cursor that walks back knows which descendant it is on" {
     const g = try need("json");
     var parser: ts.Parser = .init();

@@ -48,8 +48,9 @@ nothing for it. These are its rules, and the binding adds none:
   the same nodes, and a node points at the handle it was taken from.
 - `Tree.edit` moves the tree and not the nodes already held, which `Node.edit` moves one by one, as
   `Position.edit` and `Range.edit` move what else a program keeps.
-- `Node.id` is a node's address in its tree: unique there, and kept by a node that a later parse reuses from
-  the old tree. It is not a name for longer than the trees that hold the node live.
+- `Node.id` is a node's address in its tree: unique there, and kept where a later parse reuses the node
+  together with its parent, whose memory holds the address. It is not a name for longer than the trees that
+  hold the node live.
 - A tree handle, a parser and a cursor are one thread's at a time. A `Language` and a `Query` are any
   number's.
 
