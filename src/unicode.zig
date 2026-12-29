@@ -27,7 +27,7 @@ pub const database: *const regex.Unicode = &.{
 
 /// `\p{...}` as the `regex` crate reads it. A name on its own is a property
 /// that is so or not, then a general category, then a script. Names compare
-/// without regard to case, spaces, hyphens and underscores.
+/// without regard to case, spaces, hyphens, underscores and an `is` before them.
 fn property(name: []const u8, value: ?[]const u8) ?regex.Unicode.Property {
     const v = value orelse {
         if (properties.binaryNamed(name, .loose)) |b| return .{ .ranges = properties.binaryRanges(b) };
@@ -60,7 +60,8 @@ fn category(name: []const u8) ?regex.Unicode.Property {
 /// `name` is `want`, which is in lower case, as names compare.
 fn same(name: []const u8, want: []const u8) bool {
     var left = want;
-    for (name) |ch| switch (ch) {
+    const bare = if (std.ascii.startsWithIgnoreCase(name, "is")) name[2..] else name;
+    for (bare) |ch| switch (ch) {
         ' ', '-', '_' => {},
         else => {
             if (left.len == 0 or std.ascii.toLower(ch) != left[0]) return false;
@@ -182,6 +183,8 @@ test "`\\p{...}` names a property as the regex crate reads it" {
         .{ "^\\p{scx=Deva}$", "\u{964}", true },
         .{ "^\\p{Any}\\p{ASCII}\\p{Assigned}$", "\u{378}aé", true },
         .{ "^\\p{ASCII}$", "é", false },
+        .{ "^\\p{IsAny}\\p{is ascii}\\P{Is_Assigned}$", "éa\u{378}", true },
+        .{ "^\\p{gc=IsASCII}$", "é", false },
         .{ "^\\p{Assigned}$", "\u{378}", false },
         .{ "^\\P{Assigned}$", "\u{378}", true },
         .{ "^[^\\P{Greek}λ]$", "ω", true },
