@@ -2,9 +2,9 @@
 //! generates around it.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const c = @import("c.zig");
 const seam = @import("seam.zig");
+const os = @import("os.zig");
 
 /// A parser's language: the tables a grammar's `parser.c` compiles to.
 ///
@@ -12,29 +12,27 @@ const seam = @import("seam.zig");
 /// across threads. A loaded one (`load`) is valid until `unload`.
 pub const Language = struct {
     ptr: *const c.Language,
-    library: ?std.DynLib = null,
+    /// What `load` opened, for `unload`.
+    library: ?os.Library = null,
 
-    /// The target loads a grammar built as a shared library (`load`): one
-    /// `std.DynLib` opens libraries on.
-    pub const loadable = switch (builtin.target.os.tag) {
-        .linux, .freebsd, .netbsd, .openbsd, .dragonfly, .illumos => true,
-        else => builtin.target.os.tag.isDarwin(),
-    };
+    /// The target loads a grammar built as a shared library (`load`).
+    pub const loadable = os.has_libraries;
 
     pub fn fromC(ptr: *const c.Language) Language {
         return .{ .ptr = ptr };
     }
 
-    pub const LoadError = error{ LibraryNotFound, SymbolNotFound } || std.DynLib.Error;
+    pub const LoadError = error{ LibraryNotFound, SymbolNotFound } || os.Library.Error;
 
     /// Open a grammar built as a shared library (`addGrammars` with
     /// `.linkage = .dynamic`) and find `symbol`, e.g. `tree_sitter_zig`.
-    /// On a target `std.DynLib` cannot load from (`loadable` false: Windows,
-    /// among others) naming it is a compile error.
-    pub const load = if (loadable) loadImpl else @compileError("Language.load: std.DynLib loads no shared library on this target");
+    /// The library's code runs in this process: open what you would run. On a
+    /// target without shared libraries (`loadable` false: WebAssembly, among
+    /// others) naming it is a compile error.
+    pub const load = if (loadable) loadImpl else @compileError("Language.load: this target loads no shared library");
 
     fn loadImpl(path: []const u8, symbol: [:0]const u8) LoadError!Language {
-        var lib = try std.DynLib.open(path);
+        var lib: os.Library = try .open(path);
         errdefer lib.close();
         const f = lib.lookup(*const fn () callconv(.c) *const c.Language, symbol) orelse return error.SymbolNotFound;
         return .{ .ptr = f(), .library = lib };
