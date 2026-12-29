@@ -28,6 +28,7 @@ pub const database: *const regex.Unicode = &.{
 /// `\p{...}` as the `regex` crate reads it. A name on its own is a property
 /// that is so or not, then a general category, then a script. Names compare
 /// without regard to case, spaces, hyphens, underscores and an `is` before them.
+/// The one property of the crate's that is not here is `Age`.
 fn property(name: []const u8, value: ?[]const u8) ?regex.Unicode.Property {
     const v = value orelse {
         if (properties.binaryNamed(name, .loose)) |b| return .{ .ranges = properties.binaryRanges(b) };
@@ -196,7 +197,7 @@ test "`\\p{...}` names a property as the regex crate reads it" {
         "\\p",          "\\p{",          "\\p{}",      "\\p{Greek",           "\\p1",
         "\\p{Klingon}", "\\p{gc=Greek}", "\\p{sc=Lu}", "\\p{Alphabetic=Yes}", "\\p{=Lu}",
         "\\p{gc=}",     "\\p{gc!Lu}",    "[a-\\p{L}]", "\\p{L",               "\\p{General_Category}",
-        "\\p{\xff}",    "\\p{Script}",   "[\\p]",
+        "\\p{\xff}",    "\\p{Script}",   "[\\p]",      "\\p{Age=6.0}",
     }) |pattern| {
         expect.failure(error.InvalidPattern, regex.compile(gpa, pattern, .rust, database)) catch |err| {
             std.log.err("/{s}/ is not refused", .{pattern});

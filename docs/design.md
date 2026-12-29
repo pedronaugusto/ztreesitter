@@ -100,7 +100,7 @@ A `Query` is compiled once with its predicates and is immutable, so any number o
   negated, so matching a character is one bit or one binary search and stays linear, whatever the class was
   written as. The tables come from xenoglyph through `ts.unicode`, a value the options take. A program that
   never names it links none of them, and its `\w`, `\d`, `\s`, `\b` and `(?i)` are ASCII and its `\p{...}`
-  refused; one that does has the `regex` crate's. In Vim's syntax `\w`, `\d` and `\s` are ASCII by definition
+  refused; one that does has the `regex` crate's, all but `\p{Age=...}`. In Vim's syntax `\w`, `\d` and `\s` are ASCII by definition
   and stay so: ignoring case and the edges of words (`<`, `>`) take in the rest.
 - **Lua patterns follow Lua 5.1's matcher**, which backtracks. A search is a cancellation point and stops
   with `error.TooManySteps` past a step budget; that match is dropped undecided and the iteration can go on.

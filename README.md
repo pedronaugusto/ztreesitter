@@ -260,8 +260,9 @@ highlights work.
   however long.
 - `match?` and `strip!` patterns know ASCII alone unless a query's, tags',
   highlights' or layers' options have `.unicode = ts.unicode`: then `\w`, `\d`,
-  `\s`, `\b`, `\p{...}` and ignoring case are the `regex` crate's. Without it
-  `(?i)é` does not match `É`, and `\p{...}` is refused.
+  `\s`, `\b`, `\p{...}` and ignoring case are the `regex` crate's, but for
+  `\p{Age=...}`, which is refused. Without it `(?i)é` does not match `É`, and
+  `\p{...}` is refused.
 - Grammars outside the catalogue are compiled by the caller and passed in
   with `Language.fromC`.
 
