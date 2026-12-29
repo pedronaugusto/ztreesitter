@@ -8,9 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
-- Fields that hold a type's own state, for no one to write, changed. `Tags.locals` is retyped: its value has `reference` and `value` beside `query`, `scope`, `definition` and `inherits`. `QueryCursor.borrows` is new, with a default. `Language.library`, also reached as `ts.Language.library`, is retyped: the package's own library type, not `std.DynLib`.
+- Fields that hold a type's own state, for no one to write, changed. `Tags.locals` is retyped: its value has `reference` and `value` beside `query`, `scope`, `definition` and `inherits`. `QueryCursor.borrows` is new, with a default. `Language.library`, also reached as `ts.Language.library`, is retyped: the package's own library type, not `std.DynLib`. The `regex` crate and Vim patterns that `Query.patterns` and `Tags.patterns` hold compiled have no `ignore_case`, and classes of another shape.
+- `Language.LoadError`, and with it `Language.load` and `ts.Language.LoadError`, has two errors more, `error.BadPathName` and `error.NotDynamicLibrary`: a `switch` over it names them.
 - `c.ts_lookahead_iterator_current_symbol_name` returns null where the runtime does, before the first symbol and past the last: its result is optional.
-- `Encoding` is a union, not an enum, for an encoding of the caller's: its members `Encoding.utf8`, `Encoding.utf16le` and `Encoding.utf16be` are written as before and have no value, and `Encoding.custom` is new. `ts.Encoding`, its tag and the type of `Input.Reader.encoding` change with it, and `Encoding.toC` gives `.Custom` for the new one.
+- `Encoding` is a union, not an enum, for an encoding of the caller's: its members `Encoding.utf8`, `Encoding.utf16le` and `Encoding.utf16be` are written as before and have no value, and `Encoding.custom` is new. `ts.Encoding`, its tag and the type of `Input.Reader.encoding` change with it, and `Encoding.toC` gives `.Custom` for the new one. A `switch` over an `Encoding` has an arm for `.custom`, and two of them are compared with `std.meta.eql`: `==` compares one with a member's name.
 
 ### Added
 
@@ -25,13 +26,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ts.unicode`, a value of the new `Unicode`, and `unicode` in the options of `Query.init`, `Tags.init`, `Highlights.init` and `Layers.init`: with it `match?` and `strip!` patterns have the `regex` crate's Unicode classes, word boundaries, `\p{...}` and case folding, from xenoglyph's tables. A program that does not name it links none of them, and its patterns stay ASCII.
 - `match?` patterns take negated classes inside brackets: `[\W_]`, `[[:^alpha:]]`.
 - `Parser.setLogger` and `Logger`: the runtime's log of a parse, a line for each step of the parser and the lexer.
-- `Parser.printDotGraphs`, `Parser.stopDotGraphs` and `Tree.printDotGraph`: a parse's steps, or a tree, as DOT graphs in a file. `writes_dot_graphs` is false on WebAssembly, where naming them is a compile error.
+- `Parser.printDotGraphs`, `Parser.stopDotGraphs` and `Tree.printDotGraph`: a parse's steps, or a tree, as DOT graphs in a file open for writing. `writes_dot_graphs` is false on WebAssembly, where naming them is a compile error.
 - `Language.load` on Windows: a grammar built as a DLL is opened by its path, or by name where the system looks for libraries. `Language.loadable` is true there.
 - `Encoding.of`, `Encoding.Custom` and `Character`: text in any encoding, read by a function of the caller's that decodes one character. The parser, points, predicates, tags and injections all read the text with it. `Encoding.read`, `Encoding.next`, `Encoding.whole` and `Encoding.unitLen` read a character, and count, in any encoding.
 
 ### Changed
 
-- `Language.load` refuses a path with a NUL in it with `error.BadPathName`.
+- `Language.load` refuses a path with a NUL in it with `error.BadPathName`, where the system read it up to there.
 - `eq?`, `any-of?`, `lua-match?` and `contains?` read a UTF-16 surrogate without its other half as U+FFFD, as `match?` and `Tags.docText` do: `lua-match?` and `contains?` read a node's text past it.
 
 ## [0.2.2] - 2026-12-27
