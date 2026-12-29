@@ -1,11 +1,17 @@
 //! A syntax tree.
 
+const std = @import("std");
 const c = @import("c.zig");
 const seam = @import("seam.zig");
+const os = @import("os.zig");
 const types = @import("types.zig");
 const node = @import("node.zig");
 const language_mod = @import("language.zig");
 const memory = @import("memory.zig");
+
+/// The target can write DOT graphs (`Tree.printDotGraph`,
+/// `Parser.printDotGraphs`): every one but WebAssembly.
+pub const writes_dot_graphs = os.has_descriptors;
 
 /// A parsed tree. Release each handle once with `deinit`. `copy` is a cheap
 /// reference-counted handle for use on another thread; a tree handle itself
@@ -40,6 +46,20 @@ pub const Tree = struct {
     /// the old tree. Nodes taken from it before the edit are invalid after.
     pub fn edit(t: *Tree, e: types.InputEdit) void {
         c.ts_tree_edit(t.raw, seam.as(*const c.InputEdit, &e)); // InputEdit has c.InputEdit's layout, asserted in types.zig
+    }
+
+    /// Write the tree to the end of `file` as a graph in Graphviz's DOT: every
+    /// subtree the runtime keeps, hidden ones too, with its states and sizes.
+    /// All that `Parser.printDotGraphs` says of its file holds for this one.
+    pub const printDotGraph = if (os.has_descriptors) printDotGraphImpl else @compileError("Tree.printDotGraph: this target has no file descriptors to give the runtime");
+
+    fn printDotGraphImpl(t: Tree, file: std.Io.File) error{NoDescriptor}!void {
+        const own: os.Descriptor = try .of(file);
+        defer own.close();
+        // The runtime takes one more for itself and does not look whether it got it.
+        const spare: os.Descriptor = try .of(file);
+        spare.close();
+        c.ts_tree_print_dot_graph(t.raw, own.raw);
     }
 
     /// The ranges the tree was parsed over. Free with `RangeList.deinit`.

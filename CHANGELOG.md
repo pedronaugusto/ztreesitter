@@ -24,6 +24,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ts.unicode`, a value of the new `Unicode`, and `unicode` in the options of `Query.init`, `Tags.init`, `Highlights.init` and `Layers.init`: with it `match?` and `strip!` patterns have the `regex` crate's Unicode classes, word boundaries, `\p{...}` and case folding, from xenoglyph's tables. A program that does not name it links none of them, and its patterns stay ASCII.
 - `match?` patterns take negated classes inside brackets: `[\W_]`, `[[:^alpha:]]`.
 - `Parser.setLogger` and `Logger`: the runtime's log of a parse, a line for each step of the parser and the lexer.
+- `Parser.printDotGraphs`, `Parser.stopDotGraphs` and `Tree.printDotGraph`: a parse's steps, or a tree, as DOT graphs in a file. `writes_dot_graphs` is false on WebAssembly, where naming them is a compile error.
 
 ## [0.2.2] - 2026-12-27
 

@@ -3,6 +3,7 @@
 const std = @import("std");
 const c = @import("c.zig");
 const seam = @import("seam.zig");
+const os = @import("os.zig");
 const types = @import("types.zig");
 const tree = @import("tree.zig");
 const language_mod = @import("language.zig");
@@ -55,6 +56,8 @@ pub const Parser = struct {
 
     pub fn deinit(p: *Parser) void {
         p.setLogger(null);
+        // The runtime leaves a graph's file open.
+        if (os.has_descriptors) p.stopDotGraphs();
         c.ts_parser_delete(p.raw);
         p.* = undefined;
     }
@@ -80,6 +83,28 @@ pub const Parser = struct {
             .payload = logger,
             .log = if (logger != null) Logger.receive else null,
         });
+    }
+
+    /// Write a graph in Graphviz's DOT to the end of `file` for each step of
+    /// every parse from now on: a parser's stack, and the trees it makes. They
+    /// are all there once `stopDotGraphs` or `deinit` returns. The file stays
+    /// the caller's, to close whenever; on POSIX systems it is in append mode
+    /// from then on, wherever else it is open under the same descriptor. What
+    /// cannot be written is lost without a word: the runtime does not look.
+    ///
+    /// WebAssembly has no descriptors to share, and naming it there is a compile
+    /// error (`writes_dot_graphs`).
+    pub const printDotGraphs = if (os.has_descriptors) printDotGraphsImpl else @compileError("Parser.printDotGraphs: this target has no file descriptors to give the runtime");
+
+    fn printDotGraphsImpl(p: *Parser, file: std.Io.File) error{NoDescriptor}!void {
+        const own: os.Descriptor = try .of(file);
+        // The runtime's to close from here on, and it closes the last one it had.
+        c.ts_parser_print_dot_graphs(p.raw, own.raw);
+    }
+
+    /// Write no more graphs, and finish the file they went to.
+    pub fn stopDotGraphs(p: *Parser) void {
+        c.ts_parser_print_dot_graphs(p.raw, -1);
     }
 
     pub const RangesError = error{OverlappingRanges};

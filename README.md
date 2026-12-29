@@ -188,7 +188,7 @@ describe definitions only.
 
 | | |
 |---|---|
-| `Parser` | one thread at a time; `setLanguage`, `setIncludedRanges`, `parse`, `reset`, and `setLogger` for what a parse does |
+| `Parser` | one thread at a time; `setLanguage`, `setIncludedRanges`, `parse`, `reset`, and `setLogger` and `printDotGraphs` for what a parse does |
 | `Tree` | owns a `TSTree`; `copy` for another thread, `edit`, `changedRanges`, `includedRanges` |
 | `Node` | a value borrowing its tree; kind, positions, navigation, `text` |
 | `TreeCursor` | the cheapest walk of a tree; `children`, `namedChildren` and `childrenByFieldName` iterate a node's |

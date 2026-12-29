@@ -2,6 +2,7 @@
 //! grammar test skips when its grammar was not selected (`-Dgrammars`).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const expect = @import("shakedown").expect;
 const ts = @import("ztreesitter");
 const grammars = @import("grammars");
@@ -640,6 +641,55 @@ test "a parser tells its logger what it does, and no logger it no longer has" {
         parser.setLogger(&log.logger);
     }
     try std.testing.expect(std.mem.endsWith(u8, parse_lines.items, "\ndone\n"));
+}
+
+test "a parse and a tree are written as DOT graphs to the end of the caller's file" {
+    if (!ts.writes_dot_graphs) return error.SkipZigTest;
+    const g = try need("json");
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    {
+        const file = try tmp.dir.createFile(io, "graphs.dot", .{});
+        defer file.close(io);
+        try file.writeStreamingAll(io, "first\n");
+        var parser: ts.Parser = .init();
+        try parser.printDotGraphs(file);
+        var tree = try parse(&parser, g, "[7]");
+        defer tree.deinit();
+        parser.stopDotGraphs();
+        // Nothing of this one.
+        var quiet = try parse(&parser, g, "[\"quiet\"]");
+        defer quiet.deinit();
+        try tree.printDotGraph(file);
+        // Set once more: the parser's end closes it.
+        try parser.printDotGraphs(file);
+        parser.deinit();
+        // The file is still the caller's.
+        try file.writeStreamingAll(io, "last\n");
+    }
+    const written = try tmp.dir.readFileAlloc(io, "graphs.dot", gpa, .limited(1 << 20));
+    defer gpa.free(written);
+    // Windows writes a line's end as two characters.
+    try std.testing.expect(std.mem.startsWith(u8, written, "first"));
+    try std.testing.expect(std.mem.endsWith(u8, std.mem.trimEnd(u8, written, "\r\n"), "last"));
+    try expect.equal(1, std.mem.count(u8, written, "label=\"new_parse\""));
+    try expect.equal(1, std.mem.count(u8, written, "label=\"done\""));
+    // The finished tree, by the parser and by itself.
+    try expect.equal(2, std.mem.count(u8, written, "digraph tree {"));
+    try expect.equal(0, std.mem.count(u8, written, "quiet"));
+}
+
+test "a file that is not open gives no graphs" {
+    // A Windows handle that is none is the process's own.
+    if (!ts.writes_dot_graphs or builtin.os.tag == .windows) return error.SkipZigTest;
+    const g = try need("json");
+    const closed: std.Io.File = .{ .handle = -1, .flags = .{ .nonblocking = false } };
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    try expect.failure(error.NoDescriptor, parser.printDotGraphs(closed));
+    var tree = try parse(&parser, g, "[7]");
+    defer tree.deinit();
+    try expect.failure(error.NoDescriptor, tree.printDotGraph(closed));
 }
 
 test "match? knows Unicode where the options give it, in either dialect" {

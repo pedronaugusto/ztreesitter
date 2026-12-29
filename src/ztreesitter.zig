@@ -42,6 +42,7 @@ pub const Parser = parser.Parser;
 pub const ParseOptions = parser.ParseOptions;
 pub const Logger = parser.Logger;
 pub const Tree = tree.Tree;
+pub const writes_dot_graphs = tree.writes_dot_graphs;
 pub const ChangedRanges = tree.ChangedRanges;
 pub const Node = node.Node;
 pub const TreeCursor = cursor.TreeCursor;
