@@ -430,7 +430,7 @@ pub const Events = struct {
         const cur = it.cursor;
         while (true) {
             while (cur.unready.items.len != 0) {
-                const run = cur.unready.getLast();
+                const run = cur.unready.last().?;
                 try run.fill(it);
                 if (run.next()) |at| {
                     try cur.ready.push(cur.gpa, .{ .at = at, .run = run });
@@ -441,9 +441,9 @@ pub const Events = struct {
             }
             var at = cur.end;
             if (cur.ready.peek()) |first| at = @min(at, first.at);
-            if (cur.open.items.len != 0) at = @min(at, cur.open.getLast().reach);
-            if (cur.waiting.items.len == 0 or cur.waiting.getLast().start > at) return @max(at, cur.position);
-            const layer = cur.waiting.getLast().layer;
+            if (cur.open.items.len != 0) at = @min(at, cur.open.last().?.reach);
+            if (cur.waiting.items.len == 0 or cur.waiting.last().?.start > at) return @max(at, cur.position);
+            const layer = cur.waiting.last().?.layer;
             _ = cur.waiting.pop();
             try it.begin(layer);
         }
