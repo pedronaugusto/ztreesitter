@@ -17,6 +17,7 @@ const c = @import("c.zig");
 const seam = @import("seam.zig");
 const tree_mod = @import("tree.zig");
 const parser_mod = @import("parser.zig");
+const regex = @import("regex.zig");
 const language_mod = @import("language.zig");
 const query_mod = @import("query.zig");
 const node_mod = @import("node.zig");
@@ -62,10 +63,13 @@ pub const Layer = struct {
     }
 };
 
-/// How deep injections may nest.
+/// How deep injections may nest, and how their queries read.
 pub const Options = struct {
     /// Layers this deep resolve no injections of their own.
     max_depth: u8 = 8,
+    /// What the injection queries' `match?` patterns know beyond ASCII:
+    /// `ts.unicode`, or ASCII alone.
+    unicode: ?*const regex.Unicode = null,
 };
 
 /// How long an `update` may take.
@@ -377,7 +381,7 @@ pub const Layers = struct {
         if (!slot.found_existing) {
             slot.value_ptr.* = null;
             const text = grammar.queries.injections orelse return null;
-            var query = Query.init(l.gpa, grammar.language(), text.text, .{ .dialect = text.dialect }) catch |err| {
+            var query = Query.init(l.gpa, grammar.language(), text.text, .{ .dialect = text.dialect, .unicode = l.options.unicode }) catch |err| {
                 _ = l.injections.pop();
                 return err;
             };

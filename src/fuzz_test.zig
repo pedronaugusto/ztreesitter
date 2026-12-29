@@ -5,6 +5,7 @@
 const std = @import("std");
 const shakedown = @import("shakedown");
 const regex = @import("regex.zig");
+const unicode = @import("unicode.zig");
 const lua = @import("lua_pattern.zig");
 const testing = std.testing;
 const expect = @import("shakedown").expect;
@@ -17,13 +18,13 @@ fn drawn(case: *shakedown.Case, alphabet: []const u8, max: usize) ![]u8 {
     return out;
 }
 
-const subject_alphabet = "aAb_1 .\n(é";
+const subject_alphabet = "aAb_1 .\n(éÉ";
 
 const regex_alphabets: std.EnumArray(regex.Dialect, []const u8) = .init(.{
     // Vim's very-magic syntax.
     .vim = "ab.^$|()[]-*+=@{},0123\\%<>cvVmM~&_fs:",
     // The regex crate's syntax.
-    .rust = "ab.^$|()[]-*+?{},0123\\AzbBdDwWsS?:i-msxuUR&~<>",
+    .rust = "ab.^$|()[]-*+?{},0123\\AzbBdDwWsS?:i-msxuUR&~<>pPLuN=é",
 });
 
 /// A pattern either compiles or is refused, and a compiled one gives one
@@ -33,8 +34,9 @@ fn regexAnswersOnce(_: void, case: *shakedown.Case) !void {
     const dialect: regex.Dialect = if (shakedown.gen.boolean(s)) .rust else .vim;
     const pattern = try drawn(case, regex_alphabets.get(dialect), 24);
     const subject = try drawn(case, subject_alphabet, 64);
-    case.note("{t} /{s}/ on \"{s}\"", .{ dialect, pattern, subject });
-    var program = regex.compile(case.gpa, pattern, dialect) catch |err| switch (err) {
+    const knows: ?*const regex.Unicode = if (shakedown.gen.boolean(s)) unicode.database else null;
+    case.note("{t} /{s}/ on \"{s}\", Unicode {}", .{ dialect, pattern, subject, knows != null });
+    var program = regex.compile(case.gpa, pattern, dialect, knows) catch |err| switch (err) {
         error.InvalidPattern => return,
         error.OutOfMemory => |e| return e,
     };

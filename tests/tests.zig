@@ -585,6 +585,61 @@ test "a match removed from a capture iteration gives no more captures, and the o
     try std.testing.expect(try captures.next() == null);
 }
 
+test "match? knows Unicode where the options give it, in either dialect" {
+    const g = try need("json");
+    const text = "[\"École\", \"école\", \"Ecole\"]";
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, text);
+    defer tree.deinit();
+    var cursor = try ts.QueryCursor.init(gpa);
+    defer cursor.deinit();
+    for ([_]ts.QueryText{
+        .{ .dialect = .tree_sitter, .text =
+        \\((string_content) @s (#match? @s "(?i)^é\\w+$"))
+        },
+        .{ .dialect = .neovim, .text =
+        \\((string_content) @s (#match? @s "\\c^école$"))
+        },
+    }) |source| {
+        for ([_]?*const ts.Unicode{ null, ts.unicode }, [_]usize{ 1, 2 }) |unicode, want| {
+            var query = try ts.Query.init(gpa, g.language(), source.text, .{ .dialect = source.dialect, .unicode = unicode });
+            defer query.deinit();
+            var matches = cursor.matches(io, &query, tree.rootNode(), .{ .slice = text }, .{});
+            var n: usize = 0;
+            while (try matches.next()) |_| n += 1;
+            try expect.equal(want, n);
+        }
+    }
+}
+
+test "strip! knows Unicode where the options of tags give it" {
+    const g = try need("json");
+    const text = "{\"ÉCOLE note\": 1}";
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, text);
+    defer tree.deinit();
+    var cursor = try ts.QueryCursor.init(gpa);
+    defer cursor.deinit();
+    for ([_]?*const ts.Unicode{ null, ts.unicode }, [_][]const u8{ "\"ÉCOLE note\"", "note\"" }) |unicode, want| {
+        var tags = try ts.Tags.init(gpa, g.language(), .{ .dialect = .tree_sitter, .text =
+            \\((pair key: (string) @doc value: (number) @name) @definition.pair (#strip! @doc "(?i)^\\Wécole\\s"))
+        }, .{ .unicode = unicode });
+        defer tags.deinit();
+        var out: std.ArrayList(ts.Tag) = .empty;
+        defer out.deinit(gpa);
+        var docs: std.ArrayList(ts.Range) = .empty;
+        defer docs.deinit(gpa);
+        try tags.collect(gpa, io, &cursor, tree.rootNode(), .{ .slice = text }, &out, &docs);
+        try expect.equal(1, out.items.len);
+        var doc: std.Io.Writer.Allocating = .init(gpa);
+        defer doc.deinit();
+        try tags.docText(gpa, out.items[0], docs.items, .{ .slice = text }, &doc.writer);
+        try std.testing.expectEqualStrings(want, doc.written());
+    }
+}
+
 test "a canceled parse stops with error.Canceled" {
     const g = try need("c");
     var parser: ts.Parser = .init();

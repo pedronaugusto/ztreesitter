@@ -16,11 +16,20 @@
 //!
 //! What is not supported fails to compile with `error.InvalidPattern`:
 //! lookaround (Vim's `@=`, `@!`), back-references, Vim's `\%`, `\_` and
-//! file-name (`\f`) atoms and `~`, classes nested or combined (`[a&&b]`), and
-//! Unicode classes. `\w`, `\d` and `\s` are ASCII in both dialects, as they
-//! are in Vim, whose `\s` is a space or a tab alone. Ignoring case is ASCII
-//! too: any other letter matches itself alone, where Vim and the `regex`
-//! crate also match its other case.
+//! file-name (`\f`) atoms and `~`, and classes nested or combined
+//! (`[a&&b]`).
+//!
+//! Beyond ASCII a pattern knows what its caller's `Unicode` tells it. With
+//! one, `\w`, `\d`, `\s` and word boundaries are the `regex` crate's,
+//! `\p{...}` names a property, and ignoring case takes any letter for its
+//! other cases. In Vim's syntax `\w`, `\d` and `\s` stay ASCII, as Vim has
+//! them, and its `\s` is a space or a tab alone; `<` and `>` hold where a word
+//! of any letters starts and ends, without the edge Vim also has where a word
+//! goes from one script to another. Without one all of these are ASCII and
+//! `\p{...}` is refused.
+//!
+//! Classes are settled when a pattern is compiled, folded and negated, so
+//! matching a character is one bit or one binary search.
 
 const std = @import("std");
 const expect = @import("shakedown").expect;
@@ -30,6 +39,34 @@ pub const Dialect = enum { vim, rust };
 pub const max_instructions = 4096;
 /// How deep groups and repetitions nest, as the `regex` crate bounds them.
 pub const max_nesting = 250;
+/// How many ranges beyond ASCII a pattern's classes have together: 1 MB of
+/// them. `\w` has about 800.
+pub const max_class_ranges = 1 << 17;
+
+/// What a pattern knows of characters beyond ASCII. `ts.unicode` is one, of the
+/// whole Unicode Character Database. Ranges are inclusive, in any order, and
+/// live as long as the program.
+pub const Unicode = struct {
+    /// `\w`, and what a word boundary is between.
+    word: []const [2]u21,
+    /// `\d`.
+    digit: []const [2]u21,
+    /// `\s`.
+    space: []const [2]u21,
+    /// What `\p{name}` or `\p{name=value}` stands for, or null for a property
+    /// it does not know, which is refused.
+    property: *const fn (name: []const u8, value: ?[]const u8) ?Property,
+    /// Every character that is `cp` in another case, `cp` among them, or none.
+    orbit: *const fn (cp: u21) []const u21,
+    /// The first character from `cp` on that has another case.
+    nextFolding: *const fn (cp: u21) ?u21,
+
+    /// Some ranges, or with `complement` every character outside them.
+    pub const Property = struct {
+        ranges: []const [2]u21,
+        complement: bool = false,
+    };
+};
 
 pub const Error = error{ InvalidPattern, OutOfMemory };
 
@@ -53,16 +90,29 @@ const Inst = union(enum) {
     match: void,
 };
 
+/// The characters of a class, folded and negated already.
 const Class = struct {
-    negated: bool,
-    /// Inclusive code point ranges.
+    /// A bit for each ASCII character.
+    ascii: u128,
+    /// Inclusive ranges above ASCII, ascending and apart.
     ranges: []const [2]u21,
+
+    fn has(cls: *const Class, cp: u21) bool {
+        if (cp < 128) return (cls.ascii >> @intCast(cp)) & 1 != 0;
+        const i = std.sort.partitionPoint([2]u21, cls.ranges, cp, endsBefore);
+        return i < cls.ranges.len and cls.ranges[i][0] <= cp;
+    }
+
+    fn endsBefore(cp: u21, r: [2]u21) bool {
+        return r[1] < cp;
+    }
 };
 
 pub const Program = struct {
     insts: []const Inst,
     classes: []const Class,
-    ignore_case: bool,
+    /// The class of a word's characters, where it is not ASCII's.
+    word: ?u16,
 
     pub fn deinit(p: *Program, gpa: std.mem.Allocator) void {
         for (p.classes) |cls| gpa.free(cls.ranges);
@@ -88,16 +138,40 @@ const Node = union(enum) {
     char: u21,
     any,
     any_but_newline,
-    class: u16,
+    /// Index into the parser's `classes`.
+    class: u32,
     assert: Assertion,
     concat: []const u32,
     alt: []const u32,
     repeat: struct { node: u32, min: u32, max: ?u32 },
 };
 
+/// A class as it is written.
+const Members = struct {
+    negated: bool = false,
+    ranges: std.ArrayList([2]u21) = .empty,
+    /// Named classes, each once.
+    named: std.ArrayList(Named) = .empty,
+
+    fn add(m: *Members, arena: std.mem.Allocator, named: Named) Error!void {
+        for (m.named.items) |have| {
+            if (have.ranges.ptr == named.ranges.ptr and have.complement == named.complement) return;
+        }
+        try m.named.append(arena, named);
+    }
+};
+
+/// A class that has a name: `\w`, `[:alpha:]`, `\p{Greek}`.
+const Named = struct {
+    ranges: []const [2]u21,
+    complement: bool = false,
+    /// It has ASCII characters whether the case is ignored or not.
+    ascii: bool = false,
+};
+
 const Parser = struct {
-    gpa: std.mem.Allocator,
     arena: std.mem.Allocator,
+    unicode: ?*const Unicode,
     src: []const u8,
     pos: usize = 0,
     dialect: Dialect,
@@ -105,7 +179,7 @@ const Parser = struct {
     /// How many nodes deep each of `nodes` is, itself included: what the
     /// compiler's recursion goes down.
     heights: std.ArrayList(u16) = .empty,
-    classes: std.ArrayList(Class) = .empty,
+    classes: std.ArrayList(Members) = .empty,
     ignore_case: bool = false,
     /// The groups open at `pos`.
     open: u16 = 0,
@@ -321,7 +395,7 @@ const Parser = struct {
             // Very magic, the mode a pattern is in already.
             'v' => return null,
             'e' => return try p.add(.{ .char = 0x1b }),
-            'a', 'A', 'l', 'L', 'u', 'U', 'x', 'X', 'h', 'H', 'o', 'O' => return try p.add(.{ .class = try p.named(ch) }),
+            'a', 'A', 'l', 'L', 'u', 'U', 'x', 'X', 'h', 'H', 'o', 'O' => return try p.class(p.named(ch)),
             // `\_s` and its like take a newline too; `\f` is a file name's
             // character, by an option.
             '%', 'z', '_', 'f' => return error.InvalidPattern,
@@ -337,11 +411,12 @@ const Parser = struct {
             'B' => return try p.add(.{ .assert = .not_word_boundary }),
             '<' => return try p.add(.{ .assert = .word_start }),
             '>' => return try p.add(.{ .assert = .word_end }),
-            'x', 'u', 'p', 'P' => return error.InvalidPattern,
+            'p', 'P' => return try p.class(try p.property(ch == 'P')),
+            'x', 'u' => return error.InvalidPattern,
             else => {},
         }
         switch (ch) {
-            'w', 'W', 'd', 'D', 's', 'S' => return try p.add(.{ .class = try p.named(ch) }),
+            'w', 'W', 'd', 'D', 's', 'S' => return try p.class(p.named(ch)),
             'n' => return try p.add(.{ .char = '\n' }),
             't' => return try p.add(.{ .char = '\t' }),
             'r' => return try p.add(.{ .char = '\r' }),
@@ -356,63 +431,87 @@ const Parser = struct {
         }
     }
 
-    fn namedRanges(dialect: Dialect, ch: u8) struct { []const [2]u21, bool } {
-        const word = &[_][2]u21{ .{ '0', '9' }, .{ 'A', 'Z' }, .{ '_', '_' }, .{ 'a', 'z' } };
-        const digit = &[_][2]u21{.{ '0', '9' }};
-        const space: []const [2]u21 = switch (dialect) {
-            .vim => &.{ .{ '\t', '\t' }, .{ ' ', ' ' } },
-            .rust => &.{ .{ '\t', '\r' }, .{ ' ', ' ' } },
+    /// `\w` and its like, by letter; a capital is every other character.
+    fn named(p: *const Parser, ch: u8) Named {
+        const lower = std.ascii.toLower(ch);
+        const complement = ch != lower;
+        if (p.dialect == .rust) if (p.unicode) |u| return .{
+            .complement = complement,
+            .ranges = switch (lower) {
+                'w' => u.word,
+                'd' => u.digit,
+                's' => u.space,
+                else => unreachable, // unreachable: the regex crate's syntax has these three
+            },
         };
-        const alpha = &[_][2]u21{ .{ 'A', 'Z' }, .{ 'a', 'z' } };
-        const lower = &[_][2]u21{.{ 'a', 'z' }};
-        const upper = &[_][2]u21{.{ 'A', 'Z' }};
-        const hex = &[_][2]u21{ .{ '0', '9' }, .{ 'A', 'F' }, .{ 'a', 'f' } };
-        const head = &[_][2]u21{ .{ 'A', 'Z' }, .{ '_', '_' }, .{ 'a', 'z' } };
-        const octal = &[_][2]u21{.{ '0', '7' }};
-        return switch (ch) {
-            'w' => .{ word, false },
-            'W' => .{ word, true },
-            'd' => .{ digit, false },
-            'D' => .{ digit, true },
-            's' => .{ space, false },
-            'S' => .{ space, true },
-            'a' => .{ alpha, false },
-            'A' => .{ alpha, true },
-            'l' => .{ lower, false },
-            'L' => .{ lower, true },
-            'u' => .{ upper, false },
-            'U' => .{ upper, true },
-            'x' => .{ hex, false },
-            'X' => .{ hex, true },
-            'h' => .{ head, false },
-            'H' => .{ head, true },
-            'o' => .{ octal, false },
-            'O' => .{ octal, true },
-            else => unreachable,
+        return .{
+            .complement = complement,
+            .ascii = true,
+            .ranges = switch (lower) {
+                'w' => &.{ .{ '0', '9' }, .{ 'A', 'Z' }, .{ '_', '_' }, .{ 'a', 'z' } },
+                'd' => &.{.{ '0', '9' }},
+                's' => switch (p.dialect) {
+                    .vim => &.{ .{ '\t', '\t' }, .{ ' ', ' ' } },
+                    .rust => &.{ .{ '\t', '\r' }, .{ ' ', ' ' } },
+                },
+                'a' => &.{ .{ 'A', 'Z' }, .{ 'a', 'z' } },
+                'l' => &.{.{ 'a', 'z' }},
+                'u' => &.{.{ 'A', 'Z' }},
+                'x' => &.{ .{ '0', '9' }, .{ 'A', 'F' }, .{ 'a', 'f' } },
+                'h' => &.{ .{ 'A', 'Z' }, .{ '_', '_' }, .{ 'a', 'z' } },
+                'o' => &.{.{ '0', '7' }},
+                else => unreachable, // unreachable: the callers' switches name these letters
+            },
         };
     }
 
-    fn named(p: *Parser, ch: u8) Error!u16 {
-        const ranges, const negated = namedRanges(p.dialect, ch);
-        return p.addClass(negated, ranges);
+    /// What follows `\p` or `\P`: a letter, or in braces a name, with a value
+    /// after `=`, `:` or `!=`.
+    fn property(p: *Parser, negated: bool) Error!Named {
+        const u = p.unicode orelse return error.InvalidPattern;
+        var name: []const u8 = undefined;
+        var value: ?[]const u8 = null;
+        var complement = negated;
+        if (p.eat('{')) {
+            const end = std.mem.findScalarPos(u8, p.src, p.pos, '}') orelse return error.InvalidPattern;
+            name = p.src[p.pos..end];
+            p.pos = end + 1;
+            if (std.mem.findAny(u8, name, "=:!")) |i| {
+                const unequal = name[i] == '!';
+                if (unequal and !std.mem.startsWith(u8, name[i..], "!=")) return error.InvalidPattern;
+                value = name[i + @as(usize, if (unequal) 2 else 1) ..];
+                name = name[0..i];
+                if (unequal) complement = !complement;
+            }
+        } else {
+            const letter = p.peek() orelse return error.InvalidPattern;
+            if (!std.ascii.isAlphabetic(letter)) return error.InvalidPattern;
+            name = p.src[p.pos..][0..1];
+            p.pos += 1;
+        }
+        const found = u.property(name, value) orelse return error.InvalidPattern;
+        return .{ .ranges = found.ranges, .complement = complement != found.complement };
     }
 
-    fn addClass(p: *Parser, negated: bool, ranges: []const [2]u21) Error!u16 {
-        if (p.classes.items.len >= std.math.maxInt(u16)) return error.InvalidPattern;
-        const owned = try p.gpa.dupe([2]u21, ranges);
-        errdefer p.gpa.free(owned);
-        try p.classes.append(p.gpa, .{ .negated = negated, .ranges = owned });
-        return @intCast(p.classes.items.len - 1);
+    /// A named class on its own.
+    fn class(p: *Parser, alone: Named) Error!u32 {
+        var members: Members = .{};
+        try members.add(p.arena, alone);
+        return p.addClass(members);
+    }
+
+    fn addClass(p: *Parser, members: Members) Error!u32 {
+        try p.classes.append(p.arena, members);
+        return p.add(.{ .class = @intCast(p.classes.items.len - 1) });
     }
 
     fn bracket(p: *Parser) Error!u32 {
         p.pos += 1;
-        const negated = p.eat('^');
-        var ranges: std.ArrayList([2]u21) = .empty;
+        var members: Members = .{ .negated = p.eat('^') };
         var first = true;
         // Every `-` a class of the regex crate's opens with is a member.
         if (p.dialect == .rust) while (p.eat('-')) {
-            try ranges.append(p.arena, .{ '-', '-' });
+            try members.ranges.append(p.arena, .{ '-', '-' });
             first = false;
         };
         while (true) {
@@ -424,7 +523,7 @@ const Parser = struct {
             first = false;
             const next: ?u8 = if (p.pos + 1 < p.src.len) p.src[p.pos + 1] else null;
             if (ch == '[' and next == ':') {
-                try p.posixClass(&ranges);
+                try members.add(p.arena, try p.posixClass());
                 continue;
             }
             switch (p.dialect) {
@@ -433,24 +532,24 @@ const Parser = struct {
                 // An equivalence class, and a collation element.
                 .vim => if (ch == '[' and (next == '=' or next == '.')) return error.InvalidPattern,
             }
-            const lo = try p.bracketChar(&ranges) orelse continue;
+            const lo = try p.bracketChar(&members) orelse continue;
             var hi = lo;
             // In the regex crate's, a `-` before another opens an operator.
             const ranged = p.peek() == '-' and p.pos + 1 < p.src.len and p.src[p.pos + 1] != ']' and
                 !(p.dialect == .rust and p.src[p.pos + 1] == '-');
             if (ranged) {
                 p.pos += 1;
-                hi = try p.bracketChar(&ranges) orelse return error.InvalidPattern;
+                hi = try p.bracketChar(&members) orelse return error.InvalidPattern;
                 if (hi < lo) return error.InvalidPattern;
             }
-            try ranges.append(p.arena, .{ lo, hi });
+            try members.ranges.append(p.arena, .{ lo, hi });
         }
-        return p.add(.{ .class = try p.addClass(negated, ranges.items) });
+        return p.addClass(members);
     }
 
-    /// One member of a bracket expression; a named class (`\d`) is added to
-    /// `ranges` directly and yields null.
-    fn bracketChar(p: *Parser, ranges: *std.ArrayList([2]u21)) Error!?u21 {
+    /// One character of a bracket expression; a named class (`\d`) is added to
+    /// `members` directly and yields null.
+    fn bracketChar(p: *Parser, members: *Members) Error!?u21 {
         if (p.peek() != '\\') return try p.codepoint();
         p.pos += 1;
         const ch = p.peek() orelse return error.InvalidPattern;
@@ -475,12 +574,14 @@ const Parser = struct {
             'n' => return '\n',
             't' => return '\t',
             'r' => return '\r',
-            'w', 'd', 's' => {
-                const named_ranges, _ = namedRanges(p.dialect, ch);
-                try ranges.appendSlice(p.arena, named_ranges);
+            'w', 'd', 's', 'W', 'D', 'S' => {
+                try members.add(p.arena, p.named(ch));
                 return null;
             },
-            'W', 'D', 'S' => return error.InvalidPattern,
+            'p', 'P' => {
+                try members.add(p.arena, try p.property(ch == 'P'));
+                return null;
+            },
             else => {
                 if (std.ascii.isAlphanumeric(ch)) return error.InvalidPattern;
                 p.pos -= 1;
@@ -489,10 +590,13 @@ const Parser = struct {
         }
     }
 
-    fn posixClass(p: *Parser, ranges: *std.ArrayList([2]u21)) Error!void {
+    /// `[:name:]`, ASCII in both dialects; `[:^name:]` in the regex crate's.
+    fn posixClass(p: *Parser) Error!Named {
         const end = std.mem.findPos(u8, p.src, p.pos + 2, ":]") orelse return error.InvalidPattern;
-        const name = p.src[p.pos + 2 .. end];
+        var name = p.src[p.pos + 2 .. end];
         p.pos = end + 2;
+        const complement = p.dialect == .rust and std.mem.startsWith(u8, name, "^");
+        if (complement) name = name[1..];
         const table = [_]struct { []const u8, []const [2]u21 }{
             .{ "alpha", &.{ .{ 'A', 'Z' }, .{ 'a', 'z' } } },
             .{ "digit", &.{.{ '0', '9' }} },
@@ -507,10 +611,9 @@ const Parser = struct {
         };
         // The regex crate's alone.
         if (p.dialect == .vim and std.mem.eql(u8, name, "word")) return error.InvalidPattern;
-        for (table) |entry| if (std.mem.eql(u8, entry[0], name)) {
-            try ranges.appendSlice(p.arena, entry[1]);
-            return;
-        };
+        for (table) |entry| {
+            if (std.mem.eql(u8, entry[0], name)) return .{ .ranges = entry[1], .complement = complement };
+        }
         return error.InvalidPattern;
     }
 };
@@ -519,10 +622,194 @@ const Parser = struct {
 // Compiling the tree into a program
 // ---------------------------------------------------------------------------
 
+/// Every ASCII character's bit.
+const all_ascii: u128 = std.math.maxInt(u128);
+const max_code_point: u21 = 0x10ffff;
+
+/// Sort `set` and join what touches.
+fn merge(set: *std.ArrayList([2]u21)) void {
+    if (set.items.len == 0) return;
+    std.mem.sort([2]u21, set.items, {}, struct {
+        fn before(_: void, a: [2]u21, b: [2]u21) bool {
+            return a[0] < b[0];
+        }
+    }.before);
+    var last: usize = 0;
+    for (set.items[1..]) |r| {
+        const into = &set.items[last];
+        if (r[0] <= into[1] + 1) {
+            into[1] = @max(into[1], r[1]);
+        } else {
+            last += 1;
+            set.items[last] = r;
+        }
+    }
+    set.shrinkRetainingCapacity(last + 1);
+}
+
+/// Every character outside `set` in its place.
+fn complementOf(gpa: std.mem.Allocator, set: *std.ArrayList([2]u21)) Error!void {
+    merge(set);
+    try set.ensureUnusedCapacity(gpa, 1);
+    var from: u21 = 0;
+    var kept: usize = 0;
+    for (set.items) |r| {
+        if (r[0] > from) {
+            set.items[kept] = .{ from, r[0] - 1 };
+            kept += 1;
+        }
+        from = r[1] + 1;
+    }
+    set.shrinkRetainingCapacity(kept);
+    if (from <= max_code_point) set.appendAssumeCapacity(.{ from, max_code_point });
+}
+
+/// Add to `set` the other cases of what it has: by `unicode`, or of ASCII
+/// letters alone.
+fn close(gpa: std.mem.Allocator, set: *std.ArrayList([2]u21), unicode: ?*const Unicode) Error!void {
+    merge(set);
+    for (0..set.items.len) |i| {
+        const r = set.items[i];
+        if (unicode) |u| {
+            var next = u.nextFolding(r[0]);
+            while (next) |cp| {
+                if (cp > r[1]) break;
+                for (u.orbit(cp)) |other| {
+                    if (other < r[0] or other > r[1]) try set.append(gpa, .{ other, other });
+                }
+                next = if (cp == max_code_point) null else u.nextFolding(cp + 1);
+            }
+        } else for ([_][2]u21{ .{ 'A', 'Z' }, .{ 'a', 'z' } }) |letters| {
+            const lo = @max(r[0], letters[0]);
+            const hi = @min(r[1], letters[1]);
+            // Upper case and lower are one bit apart.
+            if (lo <= hi) try set.append(gpa, .{ lo ^ 0x20, hi ^ 0x20 });
+        }
+    }
+    merge(set);
+}
+
 const Compiler = struct {
     gpa: std.mem.Allocator,
     nodes: []const Node,
+    members: []const Members,
+    unicode: ?*const Unicode,
+    ignore_case: bool,
     insts: std.ArrayList(Inst) = .empty,
+    classes: std.ArrayList(Class) = .empty,
+    /// How many ranges `classes` have.
+    ranges: usize = 0,
+    /// By node, the class it is, once it has been one.
+    made: []?u16,
+    /// Classes that are a named one alone, for the next of the same name.
+    known: std.AutoHashMapUnmanaged(Key, u16) = .empty,
+    /// The class being settled, and a part of it.
+    set: std.ArrayList([2]u21) = .empty,
+    part: std.ArrayList([2]u21) = .empty,
+
+    const Key = struct { ranges: [*]const [2]u21, complement: bool, ascii: bool };
+
+    fn deinit(c: *Compiler) void {
+        for (c.classes.items) |cls| c.gpa.free(cls.ranges);
+        c.classes.deinit(c.gpa);
+        c.insts.deinit(c.gpa);
+        c.known.deinit(c.gpa);
+        c.set.deinit(c.gpa);
+        c.part.deinit(c.gpa);
+    }
+
+    /// A character: itself, or the class of its cases where they are one to
+    /// the pattern.
+    fn char(c: *Compiler, index: u32, cp: u21) Error!Inst {
+        if (!c.ignore_case) return .{ .char = cp };
+        if (c.made[index]) |k| return .{ .class = k };
+        c.set.clearRetainingCapacity();
+        try c.set.append(c.gpa, .{ cp, cp });
+        try close(c.gpa, &c.set, c.unicode);
+        if (c.set.items.len == 1 and c.set.items[0][0] == c.set.items[0][1]) return .{ .char = cp };
+        const k = try c.addClass();
+        c.made[index] = k;
+        return .{ .class = k };
+    }
+
+    fn class(c: *Compiler, index: u32, members: *const Members) Error!Inst {
+        if (c.made[index]) |k| return .{ .class = k };
+        const named = members.named.items;
+        const k = if (members.ranges.items.len == 0 and named.len == 1) blk: {
+            const one = named[0];
+            const key: Key = .{ .ranges = one.ranges.ptr, .complement = one.complement != members.negated, .ascii = one.ascii };
+            if (c.known.get(key)) |have| break :blk have;
+            const new = try c.settle(members);
+            try c.known.put(c.gpa, key, new);
+            break :blk new;
+        } else try c.settle(members);
+        c.made[index] = k;
+        return .{ .class = k };
+    }
+
+    /// The class `members` are, case and negation worked in. What a name
+    /// leaves out is what its folded ranges do.
+    fn settle(c: *Compiler, members: *const Members) Error!u16 {
+        c.set.clearRetainingCapacity();
+        try c.set.appendSlice(c.gpa, members.ranges.items);
+        var ascii = members.ranges.items.len == 0;
+        for (members.named.items) |named| {
+            ascii = ascii and named.ascii;
+            if (!named.complement) {
+                try c.set.appendSlice(c.gpa, named.ranges);
+                continue;
+            }
+            c.part.clearRetainingCapacity();
+            try c.part.appendSlice(c.gpa, named.ranges);
+            if (c.ignore_case) try close(c.gpa, &c.part, if (named.ascii) null else c.unicode);
+            try complementOf(c.gpa, &c.part);
+            try c.set.appendSlice(c.gpa, c.part.items);
+        }
+        if (c.ignore_case) try close(c.gpa, &c.set, if (ascii) null else c.unicode) else merge(&c.set);
+        if (members.negated) try complementOf(c.gpa, &c.set);
+        return c.addClass();
+    }
+
+    /// The class of what `set` has, merged.
+    fn addClass(c: *Compiler) Error!u16 {
+        var bits: u128 = 0;
+        var above: usize = 0;
+        for (c.set.items) |r| {
+            if (r[1] < 128) above += 1;
+            if (r[0] >= 128) break;
+            const lo: u7 = @intCast(r[0]);
+            const hi: u7 = @intCast(@min(r[1], 127));
+            bits |= (all_ascii << lo) & (all_ascii >> (127 - hi));
+        }
+        const rest = c.set.items[above..];
+        if (rest.len > max_class_ranges - c.ranges) return error.InvalidPattern;
+        const owned = try c.gpa.dupe([2]u21, rest);
+        errdefer c.gpa.free(owned);
+        if (owned.len != 0) owned[0][0] = @max(owned[0][0], 128);
+        // One instruction at least for each: `max_instructions` bounds them.
+        const index: u16 = @intCast(c.classes.items.len);
+        try c.classes.append(c.gpa, .{ .ascii = bits, .ranges = owned });
+        c.ranges += owned.len;
+        return index;
+    }
+
+    /// The class of a word's characters, for a program that asks where words
+    /// begin or end and is not held to ASCII.
+    fn word(c: *Compiler) Error!?u16 {
+        const u = c.unicode orelse return null;
+        for (c.insts.items) |inst| {
+            if (inst == .assert) switch (inst.assert) {
+                .word_boundary, .not_word_boundary, .word_start, .word_end => {
+                    c.set.clearRetainingCapacity();
+                    try c.set.appendSlice(c.gpa, u.word);
+                    merge(&c.set);
+                    return try c.addClass();
+                },
+                .text_start, .text_end => {},
+            };
+        }
+        return null;
+    }
 
     fn emit(c: *Compiler, inst: Inst) Error!u16 {
         if (c.insts.items.len >= max_instructions) return error.InvalidPattern;
@@ -537,10 +824,10 @@ const Compiler = struct {
     fn compile(c: *Compiler, index: u32) Error!void {
         switch (c.nodes[index]) {
             .empty => {},
-            .char => |ch| _ = try c.emit(.{ .char = ch }),
+            .char => |ch| _ = try c.emit(try c.char(index, ch)),
             .any => _ = try c.emit(.any),
             .any_but_newline => _ = try c.emit(.any_but_newline),
-            .class => |k| _ = try c.emit(.{ .class = k }),
+            .class => |k| _ = try c.emit(try c.class(index, &c.members[k])),
             .assert => |a| _ = try c.emit(.{ .assert = a }),
             .concat => |items| for (items) |item| try c.compile(item),
             .alt => |branches| {
@@ -593,26 +880,35 @@ const Compiler = struct {
     }
 };
 
-pub fn compile(gpa: std.mem.Allocator, pattern: []const u8, dialect: Dialect) Error!Program {
+/// Compile `pattern`, or refuse it. `unicode` is what it knows beyond ASCII,
+/// and is asked while it compiles alone.
+pub fn compile(gpa: std.mem.Allocator, pattern: []const u8, dialect: Dialect, unicode: ?*const Unicode) Error!Program {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
-    var parser: Parser = .{ .gpa = gpa, .arena = arena_state.allocator(), .src = pattern, .dialect = dialect };
-    errdefer {
-        for (parser.classes.items) |cls| gpa.free(cls.ranges);
-        parser.classes.deinit(gpa);
-    }
+    const arena = arena_state.allocator();
+    var parser: Parser = .{ .arena = arena, .src = pattern, .dialect = dialect, .unicode = unicode };
     const root = try parser.alternation();
     if (parser.pos != pattern.len) return error.InvalidPattern;
 
-    var compiler: Compiler = .{ .gpa = gpa, .nodes = parser.nodes.items };
-    errdefer compiler.insts.deinit(gpa);
+    const made = try arena.alloc(?u16, parser.nodes.items.len);
+    @memset(made, null);
+    var compiler: Compiler = .{
+        .gpa = gpa,
+        .nodes = parser.nodes.items,
+        .members = parser.classes.items,
+        .unicode = unicode,
+        .ignore_case = parser.ignore_case,
+        .made = made,
+    };
+    defer compiler.deinit();
     try compiler.compile(root);
     _ = try compiler.emit(.match);
+    const word = try compiler.word();
 
     const insts = try compiler.insts.toOwnedSlice(gpa);
     errdefer gpa.free(insts);
-    // Last: until it succeeds the classes, and their ranges, are the parser's.
-    return .{ .insts = insts, .classes = try parser.classes.toOwnedSlice(gpa), .ignore_case = parser.ignore_case };
+    // Last: until it succeeds the classes, and their ranges, are the compiler's.
+    return .{ .insts = insts, .classes = try compiler.classes.toOwnedSlice(gpa), .word = word };
 }
 
 // ---------------------------------------------------------------------------
@@ -653,47 +949,31 @@ fn decodeUtf8(bytes: []const u8) error{InvalidUtf8}!u21 {
     };
 }
 
-fn isWord(cp: u21) bool {
-    return cp != eof and cp < 128 and (std.ascii.isAlphanumeric(@intCast(cp)) or cp == '_');
+fn isWord(program: *const Program, cp: u21) bool {
+    if (cp == eof) return false;
+    if (program.word) |k| return program.classes[k].has(cp);
+    return cp < 128 and (std.ascii.isAlphanumeric(@intCast(cp)) or cp == '_');
 }
 
-/// ASCII letters in lower case, and every other character itself.
-fn fold(cp: u21) u21 {
-    return if (cp < 128) std.ascii.toLower(@intCast(cp)) else cp;
-}
-
-fn holds(a: Assertion, prev: u21, cur: u21) bool {
+fn holds(program: *const Program, a: Assertion, prev: u21, cur: u21) bool {
     return switch (a) {
         .text_start => prev == eof,
         .text_end => cur == eof,
-        .word_boundary => isWord(prev) != isWord(cur),
-        .not_word_boundary => isWord(prev) == isWord(cur),
-        .word_start => !isWord(prev) and isWord(cur),
-        .word_end => isWord(prev) and !isWord(cur),
+        .word_boundary => isWord(program, prev) != isWord(program, cur),
+        .not_word_boundary => isWord(program, prev) == isWord(program, cur),
+        .word_start => !isWord(program, prev) and isWord(program, cur),
+        .word_end => isWord(program, prev) and !isWord(program, cur),
     };
 }
 
 /// `inst` consumes `cp`.
 fn acceptsIn(program: *const Program, inst: Inst, cp: u21) bool {
     if (cp == eof) return false;
-    const ic = program.ignore_case;
     return switch (inst) {
-        .char => |ch| ch == cp or (ic and fold(ch) == fold(cp)),
+        .char => |ch| ch == cp,
         .any => true,
         .any_but_newline => cp != '\n',
-        .class => |k| blk: {
-            const cls = program.classes[k];
-            var hit = false;
-            for (cls.ranges) |r| {
-                if (cp >= r[0] and cp <= r[1]) hit = true;
-                if (ic and !hit) {
-                    const f = fold(cp);
-                    const up: u21 = if (cp < 128) std.ascii.toUpper(@intCast(cp)) else cp;
-                    if ((f >= r[0] and f <= r[1]) or (up >= r[0] and up <= r[1])) hit = true;
-                }
-            }
-            break :blk hit != cls.negated;
-        },
+        .class => |k| program.classes[k].has(cp),
         else => false,
     };
 }
@@ -742,7 +1022,7 @@ pub const Matcher = struct {
                     m.stack[top + 1] = to[0];
                     top += 2;
                 },
-                .assert => |a| if (holds(a, prev, cur)) {
+                .assert => |a| if (holds(m.program, a, prev, cur)) {
                     m.stack[top] = pc + 1;
                     top += 1;
                 },
@@ -900,7 +1180,7 @@ pub const Finder = struct {
                     f.stack[top + 1] = to[0];
                     top += 2;
                 },
-                .assert => |a| if (holds(a, prev, cur)) {
+                .assert => |a| if (holds(program, a, prev, cur)) {
                     f.stack[top] = pc + 1;
                     top += 1;
                 },
@@ -971,7 +1251,7 @@ fn codePointBefore(text: []const u8, i: usize) u21 {
 
 fn expectMatch(dialect: Dialect, pattern: []const u8, text: []const u8, want: bool) !void {
     const gpa = std.testing.allocator;
-    var p = try compile(gpa, pattern, dialect);
+    var p = try compile(gpa, pattern, dialect, null);
     defer p.deinit(gpa);
     if (p.isMatch(text) != want) {
         std.log.err("{s} /{s}/ on \"{s}\": expected {}", .{ @tagName(dialect), pattern, text, want });
@@ -1015,7 +1295,7 @@ test "rust dialect: what tags and grammar queries use" {
     try expectMatch(.rust, "^foo", "bar\nfoo", false);
     try expectMatch(.rust, "bar$", "bar\nfoo", false);
     try expectMatch(.rust, "(?i-s)^a$", "A", true);
-    // Ignoring case is of ASCII letters.
+    // Without `Unicode`, ignoring case is of ASCII letters.
     try expectMatch(.rust, "(?i)^éa$", "éA", true);
     try expectMatch(.rust, "(?i)^é$", "É", false);
 }
@@ -1082,6 +1362,60 @@ test "rust dialect: a class opens with literal dashes, and `\\<` and `\\>` are w
     try expectMatch(.rust, "^\\s$", "\n", true);
 }
 
+test "a negated class in a bracket is every other character, and case is ignored before it is negated" {
+    for ([_]Dialect{ .rust, .vim }) |dialect| {
+        const ignore = if (dialect == .rust) "(?i)" else "\\c";
+        for ([_]struct { []const u8, []const u8, bool }{
+            .{ "^[a-c]$", "B", true },
+            .{ "^[A-C]$", "b", true },
+            .{ "^[X-c]$", "Y", true },
+            .{ "^[X-c]$", "y", true },
+            .{ "^[X-c]$", "d", false },
+            .{ "^[^a-c]$", "B", false },
+            .{ "^[^a-c]$", "D", true },
+            .{ "^[^a-c]$", "é", true },
+            .{ "^\\W$", "K", false },
+            .{ "^\\W$", "é", true },
+            .{ "^[k]$", "\u{212a}", false },
+        }) |case| {
+            var pattern: [32]u8 = undefined;
+            var w: std.Io.Writer = .fixed(&pattern);
+            try w.print("{s}{s}", .{ ignore, case[0] });
+            try expectMatch(dialect, w.buffered(), case[1], case[2]);
+        }
+    }
+    try expectMatch(.rust, "^[\\W_]+$", "+_é", true);
+    try expectMatch(.rust, "^[\\W_]+$", "a", false);
+    try expectMatch(.rust, "^[^\\W_]+$", "aZ9", true);
+    try expectMatch(.rust, "^[^\\W_]+$", "_", false);
+    try expectMatch(.rust, "^[\\D7]+$", "7a", true);
+    try expectMatch(.rust, "^[\\d\\D]$", "\u{10ffff}", true);
+    try expectMatch(.rust, "^[^\\d\\D]$", "\u{10ffff}", false);
+    try expectMatch(.rust, "^[[:^digit:]]$", "a", true);
+    try expectMatch(.rust, "^[[:^digit:]]$", "5", false);
+    try expectMatch(.rust, "^[^[:^digit:]]$", "5", true);
+}
+
+test "classes join, end to end, and stop at the last character" {
+    const gpa = std.testing.allocator;
+    var p = try compile(gpa, "[b-dc-f\u{7f}-\u{82}\u{90}\u{83}h]", .rust, null);
+    defer p.deinit(gpa);
+    try expect.equal(1, p.classes.len);
+    const cls = &p.classes[0];
+    try expect.equalSlices([2]u21, &.{ .{ 0x80, 0x83 }, .{ 0x90, 0x90 } }, cls.ranges);
+    for (0..0x100) |cp| {
+        const want = switch (cp) {
+            'b'...'f', 'h', 0x7f...0x83, 0x90 => true,
+            else => false,
+        };
+        try expect.equal(want, cls.has(@intCast(cp)));
+    }
+    // A repeated character is one class, and one name is one however often it is written.
+    var repeated = try compile(gpa, "(?i)a{9}\\w\\w[\\w]", .rust, null);
+    defer repeated.deinit(gpa);
+    try expect.equal(2, repeated.classes.len);
+}
+
 test "rust dialect: a `+` after a repetition repeats it" {
     try expectMatch(.rust, "^a?+$", "aaa", true);
     try expectMatch(.rust, "^a{2}+$", "aaaa", true);
@@ -1106,6 +1440,7 @@ test "patterns outside the supported set are refused" {
         .{ .vim, "\\%[abc]" },
         .{ .rust, "(?=x)" },
         .{ .rust, "\\p{L}" },
+        .{ .rust, "[\\pL]" },
         .{ .rust, "(a" },
         .{ .rust, "[a" },
         .{ .vim, "\\mfoo" },
@@ -1142,7 +1477,7 @@ test "patterns outside the supported set are refused" {
         .{ .rust, "(?i:a)b" },
         .{ .rust, "(?i)a(?-i)b" },
     }) |case| {
-        try expect.failure(error.InvalidPattern, compile(gpa, case[1], case[0]));
+        try expect.failure(error.InvalidPattern, compile(gpa, case[1], case[0], null));
     }
 }
 
@@ -1167,13 +1502,13 @@ test "nesting past the limit is refused, in groups and in repetitions" {
     const opens = try gpa.alloc(u8, deep);
     defer gpa.free(opens);
     @memset(opens, '(');
-    try expect.failure(error.InvalidPattern, compile(gpa, opens, .rust));
-    try expect.failure(error.InvalidPattern, compile(gpa, opens, .vim));
+    try expect.failure(error.InvalidPattern, compile(gpa, opens, .rust, null));
+    try expect.failure(error.InvalidPattern, compile(gpa, opens, .vim, null));
     var text: std.ArrayList(u8) = .empty;
     defer text.deinit(gpa);
     try text.append(gpa, 'a');
     for (0..deep) |_| try text.appendSlice(gpa, "{1}");
-    try expect.failure(error.InvalidPattern, compile(gpa, text.items, .rust));
+    try expect.failure(error.InvalidPattern, compile(gpa, text.items, .rust, null));
 
     text.clearRetainingCapacity();
     try text.appendNTimes(gpa, '(', max_nesting);
@@ -1183,17 +1518,17 @@ test "nesting past the limit is refused, in groups and in repetitions" {
     // One after another they do not nest.
     text.clearRetainingCapacity();
     for (0..2 * max_nesting) |_| try text.appendSlice(gpa, "(a{1})");
-    var p = try compile(gpa, text.items, .rust);
+    var p = try compile(gpa, text.items, .rust, null);
     p.deinit(gpa);
 }
 
 fn compileOnce(gpa: std.mem.Allocator, pattern: []const u8, dialect: Dialect) !void {
-    var p = try compile(gpa, pattern, dialect);
+    var p = try compile(gpa, pattern, dialect, null);
     p.deinit(gpa);
 }
 
 test "compiling frees everything it took when memory runs out" {
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileOnce, .{ "^([a-z]|\\d+|x){2,3}\\s[^0-9]$", Dialect.rust });
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, compileOnce, .{ "(?i)^([a-z]|\\d+|x){2,3}\\s[^0-9é][\\W5]$", Dialect.rust });
 }
 
 test "find gives leftmost-first spans, and replaceAll replaces as the regex crate" {
@@ -1211,7 +1546,7 @@ test "find gives leftmost-first spans, and replaceAll replaces as the regex crat
         .{ "é+", "a éé", .{ .start = 2, .end = 6 } },
     };
     for (cases) |c| {
-        var p = try compile(gpa, c[0], .rust);
+        var p = try compile(gpa, c[0], .rust, null);
         defer p.deinit(gpa);
         try expect.equal(c[2], f.find(&p, c[1], 0));
     }
@@ -1224,7 +1559,7 @@ test "find gives leftmost-first spans, and replaceAll replaces as the regex crat
         .{ "^\\(\\*+\\s*|\\s*\\*+\\)$", "(** OCaml doc *)", "", "OCaml doc" },
     };
     for (replaced) |c| {
-        var p = try compile(gpa, c[0], .rust);
+        var p = try compile(gpa, c[0], .rust, null);
         defer p.deinit(gpa);
         var buffer: [64]u8 = undefined;
         var w: std.Io.Writer = .fixed(&buffer);

@@ -21,6 +21,7 @@ const query = @import("query.zig");
 const tags = @import("tags.zig");
 const layers = @import("layers.zig");
 const highlights = @import("highlights.zig");
+const regex = @import("regex.zig");
 
 pub const Point = types.Point;
 pub const Position = types.Position;
@@ -63,6 +64,12 @@ pub const Layer = layers.Layer;
 pub const LayersOptions = layers.Options;
 pub const LayersUpdateOptions = layers.UpdateOptions;
 pub const LayersSnapshot = layers.Snapshot;
+/// What `match?` patterns know of characters beyond ASCII, for the `unicode` in
+/// the options of `Query.init` and its like.
+pub const Unicode = regex.Unicode;
+/// The Unicode Character Database, as the `regex` crate reads it. Its tables
+/// are linked only into a program that names it.
+pub const unicode = @import("unicode.zig").database;
 pub const InjectionResolver = layers.Resolver;
 pub const Highlights = highlights.Highlights;
 pub const HighlightsOptions = highlights.InitOptions;
@@ -84,6 +91,7 @@ test {
     _ = @import("abi_check.zig");
     _ = @import("seam.zig");
     _ = @import("regex.zig");
+    _ = @import("unicode.zig");
     _ = @import("lua_pattern.zig");
     _ = @import("predicates.zig");
     _ = @import("tags.zig");

@@ -97,6 +97,7 @@ pub fn compilePattern(
     pattern_index: u32,
     dialect: Dialect,
     passthrough: []const []const u8,
+    unicode: ?*const regex.Unicode,
     failure: *Failure,
 ) CompileError!Pattern {
     var count: u32 = 0;
@@ -164,7 +165,7 @@ pub fn compilePattern(
             continue;
         }
         try filters.ensureUnusedCapacity(gpa, 1);
-        if (try filter(gpa, name, args.items, dialect)) |f| {
+        if (try filter(gpa, name, args.items, dialect, unicode)) |f| {
             filters.appendAssumeCapacity(f);
             continue;
         }
@@ -240,7 +241,7 @@ fn strings(gpa: std.mem.Allocator, args: []const Arg) CompileError![]const []con
 
 /// The filter a predicate name means in `dialect`, or null for a name it does
 /// not know.
-fn filter(gpa: std.mem.Allocator, full: []const u8, args: []const Arg, dialect: Dialect) CompileError!?Filter {
+fn filter(gpa: std.mem.Allocator, full: []const u8, args: []const Arg, dialect: Dialect, unicode: ?*const regex.Unicode) CompileError!?Filter {
     var name = full;
     var f: Filter = .{ .capture = 0, .test_ = undefined };
     if (std.mem.startsWith(u8, name, "not-")) {
@@ -275,7 +276,7 @@ fn filter(gpa: std.mem.Allocator, full: []const u8, args: []const Arg, dialect: 
         f.test_ = .{ .any_of = try strings(gpa, rest) };
     } else if (std.mem.eql(u8, name, "match?") or (dialect == .neovim and std.mem.eql(u8, name, "vim-match?"))) {
         if (rest.len != 1 or rest[0] != .string) return error.InvalidPredicate;
-        f.test_ = .{ .regex = try regex.compile(gpa, rest[0].string, if (dialect == .neovim) .vim else .rust) };
+        f.test_ = .{ .regex = try regex.compile(gpa, rest[0].string, if (dialect == .neovim) .vim else .rust, unicode) };
     } else if (dialect == .neovim and std.mem.eql(u8, name, "lua-match?")) {
         if (rest.len != 1 or rest[0] != .string) return error.InvalidPredicate;
         f.test_ = .{ .lua = lua.Pattern.init(rest[0].string) catch return error.InvalidPattern };
@@ -529,7 +530,7 @@ test "UTF-16 text reaches a matcher whole, in any pieces, a lone surrogate as U+
         .{ "^a\u{fffd}$", &.{ 'a', 0xd83d } },
     };
     for (cases) |case| for ([_]std.lang.Endian{ .little, .big }) |endian| for (1..4) |piece| {
-        var program = try regex.compile(gpa, case[0], .rust);
+        var program = try regex.compile(gpa, case[0], .rust, null);
         defer program.deinit(gpa);
         var bytes: [8]u8 = undefined;
         for (case[1], 0..) |u, i| std.mem.writeInt(u16, bytes[2 * i ..][0..2], u, endian);

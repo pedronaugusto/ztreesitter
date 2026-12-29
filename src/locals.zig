@@ -9,6 +9,7 @@
 const std = @import("std");
 const expect = @import("shakedown").expect;
 const types = @import("types.zig");
+const regex = @import("regex.zig");
 const language_mod = @import("language.zig");
 const query_mod = @import("query.zig");
 
@@ -28,8 +29,8 @@ pub const Locals = struct {
     /// By pattern: its scopes show their parents' definitions.
     inherits: []bool,
 
-    pub fn init(gpa: std.mem.Allocator, lang: language_mod.Language, text: language_mod.QueryText) Query.Error!Locals {
-        var query = try Query.init(gpa, lang, text.text, .{ .dialect = text.dialect });
+    pub fn init(gpa: std.mem.Allocator, lang: language_mod.Language, text: language_mod.QueryText, unicode: ?*const regex.Unicode) Query.Error!Locals {
+        var query = try Query.init(gpa, lang, text.text, .{ .dialect = text.dialect, .unicode = unicode });
         errdefer query.deinit();
         const definition = try gpa.alloc(bool, query.captureCount());
         errdefer gpa.free(definition);

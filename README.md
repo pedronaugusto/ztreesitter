@@ -112,7 +112,8 @@ fn mark(gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer) !void {
 ## Install
 
 Requires Zig 0.17.1. ztreesitter depends on
-[aegis](https://github.com/pedronaugusto/aegis), which the fetch brings with it, and on
+[aegis](https://github.com/pedronaugusto/aegis) and
+[xenoglyph](https://github.com/pedronaugusto/xenoglyph), which the fetch brings with it, and on
 each grammar it catalogues as a lazy dependency, fetched only when a program names it.
 
 ```sh
@@ -256,8 +257,10 @@ highlights work.
   through a 16 KB buffer, so on a longer node they see its first 16 KB.
   `eq?` and `any-of?` compare whole texts, and `match?` searches them,
   however long.
-- In `match?` and `strip!` patterns `\w`, `\d`, `\s`, `\b` and ignoring case
-  are ASCII, where the `regex` crate's are Unicode: `(?i)é` does not match `É`.
+- `match?` and `strip!` patterns know ASCII alone unless a query's, tags',
+  highlights' or layers' options have `.unicode = ts.unicode`: then `\w`, `\d`,
+  `\s`, `\b`, `\p{...}` and ignoring case are the `regex` crate's. Without it
+  `(?i)é` does not match `É`, and `\p{...}` is refused.
 - Grammars outside the catalogue are compiled by the caller and passed in
   with `Language.fromC`.
 

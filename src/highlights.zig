@@ -14,6 +14,7 @@
 const std = @import("std");
 const expect = @import("shakedown").expect;
 const types = @import("types.zig");
+const regex = @import("regex.zig");
 const language_mod = @import("language.zig");
 const query_mod = @import("query.zig");
 const locals_mod = @import("locals.zig");
@@ -30,6 +31,8 @@ pub const InitOptions = struct {
     /// The grammar's locals query: a reference is highlighted as the
     /// definition it is to, and `(#is-not? local)` drops local names.
     locals: ?language_mod.QueryText = null,
+    /// What `match?` patterns know beyond ASCII: `ts.unicode`, or ASCII alone.
+    unicode: ?*const regex.Unicode = null,
 };
 
 /// What a pattern of a highlights query asks beside its captures.
@@ -60,14 +63,14 @@ pub const Highlights = struct {
     /// Compile a grammar's highlights query. `names` are the highlights the
     /// caller knows (`keyword`, `function.builtin`): see `setNames`.
     pub fn init(gpa: std.mem.Allocator, lang: language_mod.Language, text: language_mod.QueryText, names: []const []const u8, options: InitOptions) Query.Error!Highlights {
-        var query = try Query.init(gpa, lang, text.text, .{ .dialect = text.dialect });
+        var query = try Query.init(gpa, lang, text.text, .{ .dialect = text.dialect, .unicode = options.unicode });
         errdefer query.deinit();
         const chosen = try gpa.alloc(?u32, query.captureCount());
         errdefer gpa.free(chosen);
         const patterns = try gpa.alloc(Pattern, query.patternCount());
         errdefer gpa.free(patterns);
         for (patterns, 0..) |*p, i| p.* = patternOf(&query, @intCast(i));
-        const locals: ?Locals = if (options.locals) |l| try Locals.init(gpa, lang, l) else null;
+        const locals: ?Locals = if (options.locals) |l| try Locals.init(gpa, lang, l, options.unicode) else null;
         var h: Highlights = .{ .query = query, .locals = locals, .names = chosen, .patterns = patterns };
         h.setNames(names);
         return h;

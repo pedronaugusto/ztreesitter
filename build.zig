@@ -38,7 +38,10 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/ztreesitter.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "ztreesitter_options", .module = optionsModule(b, false, target, optimize) }},
+        .imports = &.{
+            .{ .name = "ztreesitter_options", .module = optionsModule(b, false, target, optimize) },
+            .{ .name = "xenoglyph", .module = b.dependency("xenoglyph", .{ .target = target, .optimize = optimize }).module("xenoglyph") },
+        },
     });
     module.linkLibrary(runtime);
 }
@@ -106,6 +109,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     const host_aegis = b.dependency("aegis", .{ .target = host, .optimize = host_tools }).module("aegis");
     const host_hold = b.dependency("hold", .{ .target = host, .optimize = host_tools }).module("hold");
     const p = package.builder;
+    const xenoglyph = p.dependency("xenoglyph", .{ .target = target, .optimize = optimize }).module("xenoglyph");
     // The sanitized suite's runtime and module are dev's own, from the package's sources; a
     // consumer's are never sanitized.
     const runtime = if (sanitize_c) addRuntime(b, p, target, optimize, true) else package.artifact("tree-sitter");
@@ -114,7 +118,10 @@ pub fn dev(b: *std.Build, tools: type) void {
             .root_source_file = p.path("src/ztreesitter.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "ztreesitter_options", .module = optionsModule(b, true, target, optimize) }},
+            .imports = &.{
+                .{ .name = "ztreesitter_options", .module = optionsModule(b, true, target, optimize) },
+                .{ .name = "xenoglyph", .module = xenoglyph },
+            },
         });
         own.linkLibrary(runtime);
         break :sanitized own;
@@ -148,6 +155,7 @@ pub fn dev(b: *std.Build, tools: type) void {
             .optimize = optimize,
             .imports = &.{
                 .{ .name = "ztreesitter_options", .module = optionsModule(b, sanitize_c, target, optimize) },
+                .{ .name = "xenoglyph", .module = xenoglyph },
                 .{ .name = "shakedown", .module = shakedown },
             },
         }),
@@ -162,7 +170,10 @@ pub fn dev(b: *std.Build, tools: type) void {
             .root_source_file = p.path("src/fuzz_test.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "shakedown", .module = shakedown }},
+            .imports = &.{
+                .{ .name = "shakedown", .module = shakedown },
+                .{ .name = "xenoglyph", .module = xenoglyph },
+            },
         }),
     });
     // The ABI guard reads the header through translate-c; wired on the test

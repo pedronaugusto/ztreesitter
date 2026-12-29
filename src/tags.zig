@@ -57,6 +57,9 @@ pub const Tag = struct {
 pub const InitOptions = struct {
     /// The grammar's locals query, for `(#is-not? local)`.
     locals: ?language_mod.QueryText = null,
+    /// What `match?` and `strip!` patterns know beyond ASCII: `ts.unicode`, or
+    /// ASCII alone.
+    unicode: ?*const regex.Unicode = null,
 };
 
 pub const CollectError = query_mod.IterateError || error{OutOfMemory};
@@ -90,7 +93,7 @@ pub const Tags = struct {
     locals: ?Locals,
 
     pub fn init(gpa: std.mem.Allocator, lang: language_mod.Language, text: language_mod.QueryText, options: InitOptions) Query.Error!Tags {
-        var query = try Query.init(gpa, lang, text.text, .{ .dialect = text.dialect });
+        var query = try Query.init(gpa, lang, text.text, .{ .dialect = text.dialect, .unicode = options.unicode });
         errdefer query.deinit();
         const meaning = try gpa.alloc(Meaning, query.captureCount());
         errdefer gpa.free(meaning);
@@ -126,14 +129,14 @@ pub const Tags = struct {
                     if (d.args.len < 2 or d.args[1] != .string) return error.InvalidPredicate;
                     // tags.rs compiles it with the `regex` crate. The last
                     // one counts, and replaces another only once compiled.
-                    const program = try regex.compile(gpa, d.args[1].string, .rust);
+                    const program = try regex.compile(gpa, d.args[1].string, .rust, options.unicode);
                     if (p.strip) |*old| old.deinit(gpa);
                     p.strip = program;
                 }
             }
         }
 
-        const locals: ?Locals = if (options.locals) |l| try Locals.init(gpa, lang, l) else null;
+        const locals: ?Locals = if (options.locals) |l| try Locals.init(gpa, lang, l, options.unicode) else null;
         return .{ .query = query, .meaning = meaning, .patterns = patterns, .locals = locals };
     }
 

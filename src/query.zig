@@ -5,6 +5,7 @@ const c = @import("c.zig");
 const seam = @import("seam.zig");
 const types = @import("types.zig");
 const node_mod = @import("node.zig");
+const regex = @import("regex.zig");
 const language_mod = @import("language.zig");
 const predicates_mod = @import("predicates.zig");
 
@@ -32,6 +33,8 @@ pub const InitOptions = struct {
     /// those the dialect knows included: the consumer reads them with
     /// `Query.predicates`.
     passthrough: []const []const u8 = &.{},
+    /// What `match?` patterns know beyond ASCII: `ts.unicode`, or ASCII alone.
+    unicode: ?*const regex.Unicode = null,
 };
 
 /// A compiled query. Immutable after `init`, so one query serves any number
@@ -95,7 +98,7 @@ pub const Query = struct {
         }
         var failure: predicates_mod.Failure = .{};
         while (done < count) : (done += 1) {
-            patterns[done] = predicates_mod.compilePattern(gpa, raw, @intCast(done), options.dialect, options.passthrough, &failure) catch |err| {
+            patterns[done] = predicates_mod.compilePattern(gpa, raw, @intCast(done), options.dialect, options.passthrough, options.unicode, &failure) catch |err| {
                 const start = c.ts_query_start_byte_for_pattern(raw, failure.pattern);
                 diagnostic.pattern = failure.pattern;
                 diagnostic.offset = start;
