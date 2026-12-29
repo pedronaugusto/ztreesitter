@@ -117,7 +117,7 @@ Requires Zig 0.17.1. ztreesitter depends on
 each grammar it catalogues as a lazy dependency, fetched only when a program names it.
 
 ```sh
-zig fetch --save "git+https://github.com/pedronaugusto/ztreesitter#v0.2.2"
+zig fetch --save "git+https://github.com/pedronaugusto/ztreesitter#v0.3.0"
 ```
 
 The application names its grammars once, in its `build.zig` ([Usage](#usage)).

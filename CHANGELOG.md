@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
 ### Breaking
 
 - Fields that hold a type's own state, for no one to write, changed. `Tags.locals` is retyped: its value has `reference` and `value` beside `query`, `scope`, `definition` and `inherits`. `QueryCursor.borrows` is new, with a default. `Language.library`, also reached as `ts.Language.library`, is retyped: the package's own library type, not `std.DynLib`. The `regex` crate and Vim patterns that `Query.patterns` and `Tags.patterns` hold compiled have no `ignore_case`, and classes of another shape.
@@ -35,6 +37,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Language.load` refuses a path with a NUL in it with `error.BadPathName`, where the system read it up to there.
 - `eq?`, `any-of?`, `lua-match?` and `contains?` read a UTF-16 surrogate without its other half as U+FFFD, as `match?` and `Tags.docText` do: `lua-match?` and `contains?` read a node's text past it.
 - `QueryCursor.captures` gives the capture of a wildcard at a pattern's root, `(_ (number)) @a`, at its place in the text, before every capture that starts after it.
+- Pins aegis 0.7.0 and xenoglyph 0.8.0.
 
 ## [0.2.2] - 2026-12-27
 
