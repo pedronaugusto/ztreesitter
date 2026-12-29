@@ -10,11 +10,13 @@ pub const layers: []const gantry.rules.Layer = &.{
     } },
     .{ .name = "C boundary", .patterns = &.{
         "src/c.zig",
+        "src/os.zig",
         "src/seam.zig",
     } },
     .{ .name = "matchers", .patterns = &.{
         "src/lua_pattern.zig",
         "src/regex.zig",
+        "src/unicode.zig",
     } },
     .{ .name = "values", .patterns = &.{
         "src/abi_check.zig",
@@ -36,11 +38,17 @@ pub const layers: []const gantry.rules.Layer = &.{
     .{ .name = "queries", .patterns = &.{
         "src/query.zig",
     } },
+    .{ .name = "locals", .patterns = &.{
+        "src/locals.zig",
+    } },
     .{ .name = "tags", .patterns = &.{
         "src/tags.zig",
     } },
     .{ .name = "injections", .patterns = &.{
         "src/layers.zig",
+    } },
+    .{ .name = "highlights", .patterns = &.{
+        "src/highlights.zig",
     } },
     .{ .name = "public", .patterns = &.{
         "src/ztreesitter.zig",
@@ -61,9 +69,11 @@ pub const references: []const gantry.rules.ReferenceRule = &.{
         "ztreesitter_options",
         "api_h",
         "shakedown",
+        "xenoglyph",
     } },
     .{ .name = "source siblings", .suffix = ".zig", .relative = true, .except_targets = &.{ "src/**", "grammars/**" } },
     .{ .name = "options owner", .target = "ztreesitter_options", .except_from = &.{"src/ztreesitter.zig"} },
+    .{ .name = "Unicode's tables, for a program that names them alone", .target = "xenoglyph", .except_from = &.{"src/unicode.zig"} },
     .{ .name = "the header, for the ABI guard alone", .target = "api_h", .except_from = &.{"src/abi_check.zig"} },
 };
 

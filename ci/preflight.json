@@ -19,6 +19,11 @@
         "ts",
         "grammars"
       ]
+    },
+    "zig build docs -- highlights": {
+      "source": "examples/usage.zig",
+      "region": "highlights",
+      "imports": []
     }
   }
 }
