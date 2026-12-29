@@ -882,8 +882,7 @@ fn inside(ranges: []const Range, r: Range) bool {
 
 /// Move `ranges`, of the text before `e`, to where they are after it.
 fn moveRanges(ranges: []Range, e: types.InputEdit) void {
-    // Range and InputEdit have the runtime's layouts, asserted in types.zig.
-    for (ranges) |*r| c.ts_range_edit(seam.as(*c.Range, r), seam.as(*const c.InputEdit, &e));
+    for (ranges) |*r| r.edit(&e);
 }
 
 /// An edit of `[start, old_end]` touches a range of `ranges`, ends included.

@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const c = @import("c.zig");
+const seam = @import("seam.zig");
 
 /// A row and a column, both zero-based. The column counts bytes.
 pub const Point = extern struct {
@@ -22,6 +23,14 @@ pub const Point = extern struct {
 pub const Position = struct {
     byte: u32 = 0,
     point: Point = .{},
+
+    /// Move the position with an edit of the text, as `Tree.edit` moves a
+    /// tree: past what was replaced it goes with the text it is in, and inside
+    /// it to the end of what replaced it. Before it, and at its start, it stays.
+    pub fn edit(p: *Position, e: *const InputEdit) void {
+        // Point and InputEdit have the runtime's layouts, asserted below.
+        c.ts_point_edit(seam.as(*c.Point, &p.point), &p.byte, seam.as(*const c.InputEdit, e));
+    }
 
     /// The position past `bytes`, the text that starts here in `encoding`
     /// and ends between code units.
@@ -64,6 +73,16 @@ pub const Range = extern struct {
     /// Where the range starts.
     pub fn start(r: Range) Position {
         return .{ .byte = r.start_byte, .point = r.start_point };
+    }
+
+    /// Move the range with an edit of the text, as `Tree.edit` moves the
+    /// ranges a tree was parsed over: each end past what was replaced goes with
+    /// its text, and one inside it to where the edit starts. A range that ends
+    /// where the replaced text did takes in what replaced it, and one that ends
+    /// at the largest `u32` still does.
+    pub fn edit(r: *Range, e: *const InputEdit) void {
+        // Range and InputEdit have the runtime's layouts, asserted here and below.
+        c.ts_range_edit(seam.as(*c.Range, r), seam.as(*const c.InputEdit, e));
     }
 
     comptime {
@@ -247,4 +266,42 @@ test "a reader is given each byte's point, across lines and in UTF-16" {
         try std.testing.expect(seen == end - form[2].byte);
         try std.testing.expect(wrong == null);
     }
+}
+
+test "a position and a range move with an edit" {
+    // `b\nc` of `ab\ncdef` replaced by `XY`.
+    const e: InputEdit = .{
+        .start_byte = 1,
+        .old_end_byte = 4,
+        .new_end_byte = 3,
+        .start_point = .{ .column = 1 },
+        .old_end_point = .{ .row = 1, .column = 1 },
+        .new_end_point = .{ .column = 3 },
+    };
+    const start: Position = .{ .byte = 1, .point = .{ .column = 1 } };
+    const inside: Position = .{ .byte = 2, .point = .{ .column = 2 } };
+    const end: Position = .{ .byte = 4, .point = .{ .row = 1, .column = 1 } };
+    const past: Position = .{ .byte = 6, .point = .{ .row = 1, .column = 3 } };
+    const new_end: Position = .{ .byte = 3, .point = .{ .column = 3 } };
+    const new_past: Position = .{ .byte = 5, .point = .{ .column = 5 } };
+    for ([_][2]Position{ .{ .{}, .{} }, .{ start, start }, .{ inside, new_end }, .{ end, new_end }, .{ past, new_past } }) |case| {
+        var p = case[0];
+        p.edit(&e);
+        try std.testing.expectEqual(case[1], p);
+    }
+    for ([_][4]Position{
+        .{ .{}, start, .{}, start },
+        .{ .{}, inside, .{}, start },
+        .{ start, end, start, new_end },
+        .{ inside, past, start, new_past },
+        .{ end, past, new_end, new_past },
+    }) |case| {
+        var r: Range = .{ .start_byte = case[0].byte, .start_point = case[0].point, .end_byte = case[1].byte, .end_point = case[1].point };
+        r.edit(&e);
+        const want: Range = .{ .start_byte = case[2].byte, .start_point = case[2].point, .end_byte = case[3].byte, .end_point = case[3].point };
+        try std.testing.expectEqual(want, r);
+    }
+    var everything: Range = .everything;
+    everything.edit(&e);
+    try std.testing.expectEqual(Range.everything, everything);
 }
