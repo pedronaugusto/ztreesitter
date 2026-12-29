@@ -38,8 +38,8 @@ pub const InitOptions = struct {
 /// What a pattern of a highlights query asks beside its captures.
 pub const Pattern = struct {
     /// `(#set! priority N)`, in Neovim's dialect.
-    priority: i32 = default_priority,
-    /// A capture of its has a priority of its own.
+    priority: ?i32 = null,
+    /// `(#set! @capture priority N)`, for a capture or more of its.
     by_capture: bool = false,
     /// `(#is-not? local)`.
     non_local: bool = false,
@@ -95,11 +95,16 @@ pub const Highlights = struct {
         for (h.names, 0..) |*chosen, i| chosen.* = nameOf(h.query.captureName(@intCast(i)), names);
     }
 
+    /// The pattern's priority, or without one its capture's, as Neovim's
+    /// highlighter has them: of several, the last that is set.
     fn priorityOf(h: *const Highlights, pattern: u16, capture: u32) i32 {
         const p = h.patterns[pattern];
-        if (!p.by_capture) return p.priority;
-        const own = h.query.property(pattern, "priority", capture) orelse return p.priority;
-        return priorityIn(own);
+        if (p.priority) |whole| return whole;
+        var own: i32 = default_priority;
+        if (p.by_capture) for (h.query.properties(pattern)) |set| {
+            if (set.capture == capture and std.mem.eql(u8, set.key, "priority")) own = priorityIn(set);
+        };
+        return own;
     }
 };
 

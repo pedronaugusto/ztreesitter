@@ -180,7 +180,8 @@ one parse per call, or where what it does is an accident of the order it finds t
   It also drops the other captures of the match it passes over; here each capture stands for itself.
 - *Nodes that start together nest by their ends*, not by the order of their patterns.
 - *`(#set! priority N)`* counts in queries of Neovim's dialect, 100 where there is none, above both the
-  pattern's place and the layer's depth, as Neovim's highlighter has it.
+  pattern's place and the layer's depth, as Neovim's highlighter has it. `(#set! @capture priority N)` is
+  one capture's, where its pattern sets none.
 - *A pattern with `(#is-not? local)`* never colours a local name. The crate does not ask it of the first
   pattern that captures a node, nor where the definition has no highlight of its own. A reference to a
   definition that has one takes it, in both, even where that pattern alone captures the reference.

@@ -2620,6 +2620,12 @@ test "highlights: a priority goes before the pattern's place and before nesting,
     const names = [_][]const u8{ "list", "first", "second" };
     try expectHighlights("json", .{ .dialect = .neovim, .text = text }, null, &names, "[1]", .{}, "«list [»«first «list 1»»«list ]»");
     try expectHighlights("json", .{ .dialect = .tree_sitter, .text = text }, null, &names, "[1]", .{}, "«list [«second 1»]»");
+    // A capture's own, the last that is set; a pattern's goes before it.
+    for ([_][2][]const u8{
+        .{ "((number) @first @second (#set! @first priority 90) (#set! @first priority 110))", "[«first 1»]" },
+        .{ "((number) @first @second (#set! @first priority 110) (#set! @first priority 90))", "[«second 1»]" },
+        .{ "((number) @first @second (#set! @first priority 110) (#set! priority 100))", "[«second 1»]" },
+    }) |case| try expectHighlights("json", .{ .dialect = .neovim, .text = case[0] }, null, &names, "[1]", .{}, case[1]);
 }
 
 test "highlights: a reference looks like its definition, and (#is-not? local) leaves local names" {
