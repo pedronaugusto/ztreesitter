@@ -150,12 +150,13 @@ pub const Parser = struct {
             .read = Source.read,
             .encoding = switch (input.encoding()) {
                 .utf8 => .UTF8,
-                .utf16le, .utf16be => .Custom,
+                .utf16le, .utf16be, .custom => .Custom,
             },
             .decode = switch (input.encoding()) {
                 .utf8 => null,
                 .utf16le => Utf16(.little).decode,
                 .utf16be => Utf16(.big).decode,
+                .custom => |custom| custom.runtime_decode,
             },
         };
         const result = c.ts_parser_parse_with_options(p.raw, p.reusable(old), raw_input, .{

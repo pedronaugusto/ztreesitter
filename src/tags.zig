@@ -242,7 +242,7 @@ pub const Tags = struct {
 
     /// A tag's documentation as `tags.rs` gives it: each node's text with the
     /// pattern's `strip!` removed, joined by newlines. `docs` is the list
-    /// `collect` filled; UTF-16 input is written as UTF-8.
+    /// `collect` filled; text in another encoding is written as UTF-8.
     pub fn docText(t: *const Tags, gpa: std.mem.Allocator, tag: Tag, docs: []const Range, input: types.Input, w: *std.Io.Writer) (std.Io.Writer.Error || error{OutOfMemory})!void {
         const strip = if (t.patterns[tag.pattern].strip) |*p| p else null;
         const finder: ?*regex.Finder = if (strip != null) try gpa.create(regex.Finder) else null;
@@ -258,38 +258,18 @@ pub const Tags = struct {
     }
 };
 
-/// U+FFFD's UTF-8 in `out`, and its length.
-fn replacement(out: *[4]u8) u3 {
-    const bytes = "\u{FFFD}";
-    @memcpy(out[0..bytes.len], bytes);
-    return bytes.len;
-}
-
-/// `r`'s text from `input`, as UTF-8.
+/// `r`'s text from `input`, as UTF-8, U+FFFD for what is no character.
 fn readUtf8(gpa: std.mem.Allocator, input: types.Input, r: Range, out: *std.ArrayList(u8)) error{OutOfMemory}!void {
     const raw = try gpa.alloc(u8, r.end_byte - r.start_byte);
     defer gpa.free(raw);
     const bytes = input.copy(r.start(), r.end_byte, raw);
-    const endian: std.lang.Endian = switch (input.encoding()) {
-        .utf8 => return out.appendSlice(gpa, bytes),
-        .utf16le => .little,
-        .utf16be => .big,
-    };
-    var k: usize = 0;
-    while (k + 1 < bytes.len) : (k += 2) {
-        var cp: u21 = std.mem.readInt(u16, bytes[k..][0..2], endian);
-        if (std.unicode.utf16IsHighSurrogate(@intCast(cp)) and k + 3 < bytes.len) {
-            const low = std.mem.readInt(u16, bytes[k + 2 ..][0..2], endian);
-            if (std.unicode.utf16IsLowSurrogate(low)) {
-                cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
-                k += 2;
-            }
-        }
+    const encoding = input.encoding();
+    if (encoding == .utf8) return out.appendSlice(gpa, bytes);
+    var at: usize = 0;
+    while (at < bytes.len) {
+        const ch = encoding.next(bytes[at..]);
         var utf8: [4]u8 = undefined;
-        const n = std.unicode.utf8Encode(cp, &utf8) catch |err| switch (err) {
-            // A lone surrogate reads as U+FFFD; no code unit pair exceeds U+10FFFF.
-            error.Utf8CannotEncodeSurrogateHalf, error.CodepointTooLarge => replacement(&utf8),
-        };
-        try out.appendSlice(gpa, utf8[0..n]);
+        try out.appendSlice(gpa, ch.utf8(&utf8));
+        at += ch.len;
     }
 }

@@ -202,8 +202,9 @@ describe definitions only.
 | `c` | every function and type of `api.h` this build compiles |
 
 The text is always the caller's. `Input` is a slice or a reader that returns
-chunks, so a rope or a gap buffer is parsed and queried in place. UTF-16 input
-is accepted.
+chunks, so a rope or a gap buffer is parsed and queried in place. A reader's
+text may also be UTF-16, or in any encoding the program has a function to read
+one character of (`Encoding.of`).
 
 `Parser.parse` and the cursor iterators take a `std.Io`. They are
 cancellation points (`error.Canceled`), and a `deadline` stops them with

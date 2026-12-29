@@ -653,16 +653,15 @@ fn nodeText(input: Input, node: Node, buffer: *[max_name]u8) ?[]const u8 {
             @memcpy(buffer[0..bytes.len], bytes);
             return buffer[0..bytes.len];
         },
-        .utf16le, .utf16be => |e| {
-            var units: [max_name / 2]u16 = undefined;
-            const n = bytes.len / 2;
-            for (units[0..n], 0..) |*u, k| u.* = std.mem.readInt(u16, bytes[2 * k ..][0..2], if (e == .utf16le) .little else .big);
+        .utf16le, .utf16be, .custom => {
+            const encoding = input.encoding();
             var w: std.Io.Writer = .fixed(buffer);
-            var it = std.unicode.Utf16LeIterator.init(units[0..n]);
-            while (it.nextCodepoint() catch return null) |cp| {
+            var at: usize = 0;
+            while (at < bytes.len) {
+                const ch = encoding.read(bytes[at..]) orelse return null;
                 var utf8: [4]u8 = undefined;
-                const len = std.unicode.utf8Encode(cp, &utf8) catch return null;
-                w.writeAll(utf8[0..len]) catch return null;
+                w.writeAll(ch.utf8(&utf8)) catch return null;
+                at += ch.len;
             }
             return w.buffered();
         },
@@ -732,7 +731,7 @@ fn contentRanges(arena: std.mem.Allocator, out: *std.ArrayList(Range), q: *const
 /// the text; null when the result is inverted or leaves the node's lines.
 /// The query counts columns in code units, a point in bytes.
 fn offsetRange(input: Input, r: Range, delta: [4]i64) ?Range {
-    const unit: i64 = if (input.encoding() == .utf8) 1 else 2;
+    const unit: i64 = input.encoding().unitLen();
     const start: Point = .{
         .row = moved(r.start_point.row, delta[0], 1) orelse return null,
         .column = moved(r.start_point.column, delta[1], unit) orelse return null,
@@ -771,28 +770,26 @@ fn byteAt(input: Input, r: Range, p: Point) ?u32 {
 }
 
 /// The first byte of line `row`, inside `r`, found by counting newlines
-/// from `r`'s start, a code unit at a time.
+/// from `r`'s start, a character at a time.
 fn lineStart(input: Input, r: Range, row: u32) ?u32 {
-    const unit: u32 = if (input.encoding() == .utf8) 1 else 2;
+    const encoding = input.encoding();
     var line = r.start_point.row;
     var buffer: [256]u8 = undefined;
     var at = r.start();
     while (at.byte < r.end_byte) {
         const bytes = input.copy(at, r.end_byte, &buffer);
-        if (bytes.len < unit) return null;
-        const usable = bytes.len - bytes.len % unit;
+        // What the buffer cut is read with the rest of it.
+        const usable = if (at.byte + bytes.len == r.end_byte) bytes.len else encoding.whole(bytes);
+        if (usable == 0) return null;
         var k: usize = 0;
-        while (k < usable) : (k += unit) {
-            const newline = switch (input.encoding()) {
-                .utf8 => bytes[k] == '\n',
-                .utf16le => bytes[k] == '\n' and bytes[k + 1] == 0,
-                .utf16be => bytes[k] == 0 and bytes[k + 1] == '\n',
-            };
-            if (!newline) continue;
+        while (k < usable) {
+            const ch = encoding.next(bytes[k..]);
+            k += ch.len;
+            if (ch.code_point != '\n') continue;
             line += 1;
-            if (line == row) return at.byte + @as(u32, @intCast(k)) + unit;
+            if (line == row) return at.byte + @as(u32, @intCast(k));
         }
-        at = at.after(bytes[0..usable], input.encoding());
+        at = at.after(bytes[0..usable], encoding);
     }
     return null;
 }

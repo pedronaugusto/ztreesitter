@@ -29,6 +29,7 @@ pub const Range = types.Range;
 pub const InputEdit = types.InputEdit;
 pub const Input = types.Input;
 pub const Encoding = types.Encoding;
+pub const Character = types.Character;
 
 pub const setAllocator = memory.setAllocator;
 pub const resetAllocator = memory.resetAllocator;

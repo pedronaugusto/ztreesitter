@@ -324,42 +324,28 @@ pub const Capture = extern struct {
     }
 };
 
-/// A node's text: borrowed from a slice input, or copied (and transcoded to
-/// UTF-8) into `buffer`. `complete` is false when it did not fit.
-const Text = struct { bytes: []const u8, complete: bool };
-
-fn nodeText(input: types.Input, n: Node, buffer: []u8, spare: []u8) Text {
+/// As much of a node's text, in UTF-8, as is borrowed from a slice input or
+/// fits `buffer`. U+FFFD stands for what is no character.
+fn nodeText(input: types.Input, n: Node, buffer: []u8, spare: []u8) []const u8 {
     const start = startOf(n);
     const end = n.endByte();
-    switch (input.encoding()) {
-        .utf8 => {
-            if (input == .slice) return .{ .bytes = n.text(input.slice), .complete = true };
-            const got = input.copy(start, end, buffer);
-            return .{ .bytes = got, .complete = got.len == end - start.byte };
-        },
-        .utf16le, .utf16be => |e| {
-            const raw = input.copy(start, end, spare);
-            var units: [scratch_size / 2]u16 = undefined;
-            const n_units = raw.len / 2;
-            for (0..n_units) |i| {
-                const pair = raw[2 * i ..][0..2];
-                units[i] = if (e == .utf16le) std.mem.readInt(u16, pair, .little) else std.mem.readInt(u16, pair, .big);
-            }
-            var out: usize = 0;
-            var it = std.unicode.Utf16LeIterator.init(units[0..n_units]);
-            // Whole only when every unit was read and transcoded: UTF-8 can
-            // be longer than the UTF-16 it comes from, and a malformed
-            // sequence stops the copy.
-            const transcoded = while (true) {
-                const cp = (it.nextCodepoint() catch break false) orelse break true;
-                const len = std.unicode.utf8CodepointSequenceLength(cp) catch break false;
-                if (out + len > buffer.len) break false;
-                _ = std.unicode.utf8Encode(cp, buffer[out..][0..len]) catch break false;
-                out += len;
-            };
-            return .{ .bytes = buffer[0..out], .complete = transcoded and raw.len == end - start.byte };
-        },
+    if (input == .slice) return n.text(input.slice);
+    const encoding = input.encoding();
+    if (encoding == .utf8) return input.copy(start, end, buffer);
+    const raw = input.copy(start, end, spare);
+    const whole = if (raw.len == end - start.byte) raw.len else encoding.whole(raw);
+    var out: usize = 0;
+    var at: usize = 0;
+    while (at < whole) {
+        const ch = encoding.next(raw[at..]);
+        at += ch.len;
+        var utf8: [4]u8 = undefined;
+        const bytes = ch.utf8(&utf8);
+        if (bytes.len > buffer.len - out) break;
+        @memcpy(buffer[out..][0..bytes.len], bytes);
+        out += bytes.len;
     }
+    return buffer[0..out];
 }
 
 fn startOf(n: Node) types.Position {
@@ -413,8 +399,10 @@ fn sameText(input: types.Input, a: Node, b: Node, scratch: *Scratch) bool {
         // A reader that ends inside the node has no text to compare.
         if (block.len != @min(a_end - a_at.byte, scratch_size)) return false;
         if (!sameBytes(input, b_at, block)) return false;
-        a_at = a_at.after(block, e);
-        b_at = b_at.after(block, e);
+        // A custom encoding's next block starts with what this one cut.
+        const whole = if (e != .custom or a_at.byte + block.len == a_end) block.len else e.whole(block);
+        a_at = a_at.after(block[0..whole], e);
+        b_at = b_at.after(block[0..whole], e);
     }
     return true;
 }
@@ -440,82 +428,91 @@ fn sameBytes(input: types.Input, start: types.Position, expected: []const u8) bo
 }
 
 /// Whether a node's text is `literal` (UTF-8), compared whole, however long:
-/// UTF-8 text byte for byte as it is read; UTF-16 text against the literal
-/// encoded the same way, a scratch-sized block at a time.
-fn isLiteral(input: types.Input, n: Node, literal: []const u8, scratch: *Scratch) bool {
+/// UTF-8 text byte for byte as it is read, any other a character at a time.
+fn isLiteral(input: types.Input, n: Node, literal: []const u8) bool {
     const start = startOf(n);
     const end = n.endByte();
-    const e = input.encoding();
-    if (e == .utf8) return end - start.byte == literal.len and sameBytes(input, start, literal);
-    var points = (std.unicode.Utf8View.init(literal) catch return false).iterator();
-    var at = start;
-    var pending = points.nextCodepoint();
-    while (pending != null) {
-        var filled: usize = 0;
-        while (pending) |cp| : (pending = points.nextCodepoint()) {
-            // One unit, or a surrogate pair above the Basic Multilingual Plane.
-            const units: [2]u16, const count: usize = if (cp < 0x10000)
-                .{ .{ @intCast(cp), 0 }, 1 }
-            else
-                .{ .{ @intCast(0xd800 + ((cp - 0x10000) >> 10)), @intCast(0xdc00 + ((cp - 0x10000) & 0x3ff)) }, 2 };
-            if (filled + 2 * count > scratch.other.len) break;
-            for (units[0..count]) |unit| {
-                std.mem.writeInt(u16, scratch.other[filled..][0..2], unit, if (e == .utf16le) .little else .big);
-                filled += 2;
-            }
+    const encoding = input.encoding();
+    if (encoding == .utf8) return end - start.byte == literal.len and sameBytes(input, start, literal);
+    const Expected = struct {
+        points: std.unicode.Utf8Iterator,
+
+        fn push(e: *@This(), cp: u21) bool {
+            return e.points.nextCodepoint() == cp;
         }
-        const block = scratch.other[0..filled];
-        if (filled > end - at.byte or !sameBytes(input, at, block)) return false;
-        at = at.after(block, e);
-    }
-    return at.byte == end;
+    };
+    var expected: Expected = .{ .points = (std.unicode.Utf8View.init(literal) catch return false).iterator() };
+    var characters: Characters(*Expected, Expected.push) = .{ .encoding = encoding, .sink = &expected };
+    input.chunks(start, end, &characters, @TypeOf(characters).feed);
+    return characters.finish() and expected.points.nextCodepoint() == null;
 }
 
-/// UTF-16 text fed to a matcher as it is read, in pieces of any length. A
-/// surrogate without its other half is U+FFFD, as `Tags.docText` reads it.
-const Utf16Feed = struct {
-    matcher: *regex.Matcher,
-    endian: std.lang.Endian,
-    /// The first byte of a code unit a piece ended inside.
-    half: ?u8 = null,
-    /// A high surrogate whose low one may follow.
-    high: ?u16 = null,
+/// A text's characters given to `push` one by one, the text fed as it is read,
+/// in pieces that end anywhere. What is no character is U+FFFD, as
+/// `Tags.docText` reads it. `push` returns false to have no more.
+fn Characters(comptime Sink: type, comptime push: fn (Sink, u21) bool) type {
+    return struct {
+        encoding: types.Encoding,
+        sink: Sink,
+        /// What earlier pieces ended with: fewer bytes than any character may take.
+        held: [types.Encoding.max_len]u8 = undefined,
+        held_len: u3 = 0,
+        stopped: bool = false,
 
-    fn feed(f: *Utf16Feed, piece: []const u8) bool {
-        for (piece) |b| {
-            const first = f.half orelse {
-                f.half = b;
-                continue;
-            };
-            f.half = null;
-            const bytes: [2]u8 = .{ first, b };
-            f.unit(std.mem.readInt(u16, &bytes, f.endian));
-            if (f.matcher.matched) return false;
-        }
-        return true;
-    }
+        const Self = @This();
 
-    fn unit(f: *Utf16Feed, u: u16) void {
-        if (f.high) |high| {
-            f.high = null;
-            if (std.unicode.utf16IsLowSurrogate(u)) {
-                f.matcher.push(0x10000 + ((@as(u21, high) - 0xd800) << 10) + (u - 0xdc00));
-                return;
+        fn feed(s: *Self, piece: []const u8) bool {
+            var rest = piece;
+            while (rest.len != 0 and !s.stopped) {
+                if (s.held_len == 0 and rest.len >= s.held.len) {
+                    const ch = s.encoding.next(rest);
+                    rest = rest[ch.len..];
+                    s.stopped = !push(s.sink, ch.code_point);
+                    continue;
+                }
+                s.held[s.held_len] = rest[0];
+                s.held_len += 1;
+                rest = rest[1..];
+                if (s.held_len < s.held.len) continue;
+                s.take();
+                // What is held now is this piece's own again: read on from there.
+                const read = piece.len - rest.len;
+                if (s.held_len <= read) {
+                    rest = piece[read - s.held_len ..];
+                    s.held_len = 0;
+                }
             }
-            f.matcher.push(0xfffd);
+            return !s.stopped;
         }
-        if (std.unicode.utf16IsHighSurrogate(u)) {
-            f.high = u;
-        } else {
-            f.matcher.push(if (std.unicode.utf16IsLowSurrogate(u)) 0xfffd else u);
-        }
-    }
 
-    fn finish(f: *Utf16Feed) bool {
-        if (f.high != null) f.matcher.push(0xfffd);
-        return f.matcher.finish();
-    }
-};
+        /// The character the held bytes start with.
+        fn take(s: *Self) void {
+            const ch = s.encoding.next(s.held[0..s.held_len]);
+            const left = s.held[ch.len..s.held_len];
+            @memmove(s.held[0..left.len], left);
+            s.held_len = @intCast(left.len);
+            s.stopped = !push(s.sink, ch.code_point);
+        }
+
+        /// The end of the text: false when `push` stopped before it.
+        fn finish(s: *Self) bool {
+            while (s.held_len != 0 and !s.stopped) s.take();
+            return !s.stopped;
+        }
+    };
+}
+
+fn matchCharacter(m: *regex.Matcher, cp: u21) bool {
+    m.push(cp);
+    return !m.matched;
+}
+
+const MatcherFeed = Characters(*regex.Matcher, matchCharacter);
+
+fn matchBytes(m: *regex.Matcher, chunk: []const u8) bool {
+    m.feed(chunk);
+    return !m.matched;
+}
 
 test "UTF-16 text reaches a matcher whole, in any pieces, a lone surrogate as U+FFFD" {
     const gpa = std.testing.allocator;
@@ -529,16 +526,17 @@ test "UTF-16 text reaches a matcher whole, in any pieces, a lone surrogate as U+
         .{ "^\u{fffd}\u{1f600}$", &.{ 0xd83d, 0xd83d, 0xde00 } },
         .{ "^a\u{fffd}$", &.{ 'a', 0xd83d } },
     };
-    for (cases) |case| for ([_]std.lang.Endian{ .little, .big }) |endian| for (1..4) |piece| {
+    for (cases) |case| for ([_]types.Encoding{ .utf16le, .utf16be }) |encoding| for (1..10) |piece| {
         var program = try regex.compile(gpa, case[0], .rust, null);
         defer program.deinit(gpa);
         var bytes: [8]u8 = undefined;
-        for (case[1], 0..) |u, i| std.mem.writeInt(u16, bytes[2 * i ..][0..2], u, endian);
+        for (case[1], 0..) |u, i| std.mem.writeInt(u16, bytes[2 * i ..][0..2], u, if (encoding == .utf16le) .little else .big);
         m.start(&program);
-        var f: Utf16Feed = .{ .matcher = m, .endian = endian };
+        var f: MatcherFeed = .{ .encoding = encoding, .sink = m };
         var pieces = std.mem.window(u8, bytes[0 .. 2 * case[1].len], piece, piece);
         while (pieces.next()) |p| _ = f.feed(p);
-        try std.testing.expect(f.finish());
+        _ = f.finish();
+        try std.testing.expect(m.finish());
     };
 }
 
@@ -555,38 +553,31 @@ fn holds(io: std.Io, f: *const Filter, n: Node, match: []const Capture, input: t
         .regex => |*program| {
             const m = &scratch.matcher;
             m.start(program);
-            const endian: std.lang.Endian = switch (input.encoding()) {
-                .utf8 => {
-                    input.chunks(startOf(n), n.endByte(), m, struct {
-                        fn feed(matcher: *regex.Matcher, chunk: []const u8) bool {
-                            matcher.feed(chunk);
-                            return !matcher.matched;
-                        }
-                    }.feed);
-                    return m.finish();
-                },
-                .utf16le => .little,
-                .utf16be => .big,
-            };
-            var units: Utf16Feed = .{ .matcher = m, .endian = endian };
-            input.chunks(startOf(n), n.endByte(), &units, Utf16Feed.feed);
-            return units.finish();
+            const encoding = input.encoding();
+            if (encoding == .utf8) {
+                input.chunks(startOf(n), n.endByte(), m, matchBytes);
+                return m.finish();
+            }
+            var characters: MatcherFeed = .{ .encoding = encoding, .sink = m };
+            input.chunks(startOf(n), n.endByte(), &characters, MatcherFeed.feed);
+            _ = characters.finish();
+            return m.finish();
         },
         else => {},
     }
     const text = nodeText(input, n, &scratch.text, &scratch.other);
     switch (f.test_) {
-        .eq_string => |s| return isLiteral(input, n, s, scratch),
+        .eq_string => |s| return isLiteral(input, n, s),
         .eq_capture => |k| {
             for (match) |cap| if (cap.index == k) return sameText(input, n, cap.node, scratch);
             return false;
         },
         .any_of => |list| {
-            for (list) |s| if (isLiteral(input, n, s, scratch)) return true;
+            for (list) |s| if (isLiteral(input, n, s)) return true;
             return false;
         },
-        .lua => |pattern| return lua.find(io, text.bytes, pattern),
-        .contains => |list| return substring(text.bytes, list, f.any),
+        .lua => |pattern| return lua.find(io, text, pattern),
+        .contains => |list| return substring(text, list, f.any),
         else => unreachable,
     }
 }

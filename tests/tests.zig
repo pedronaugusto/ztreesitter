@@ -1991,6 +1991,108 @@ test "a UTF-16 text that ends in half a pair is parsed to its end, the half one 
     };
 }
 
+/// UTF-32, little-endian: an encoding of the test's.
+const utf32: ts.Encoding = .of(4, struct {
+    fn decode(bytes: []const u8) ?ts.Character {
+        if (bytes.len < 4) return null;
+        return .{ .code_point = std.math.cast(u21, std.mem.readInt(u32, bytes[0..4], .little)) orelse return null, .len = 4 };
+    }
+}.decode);
+
+fn toUtf32(text: []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    var points = (try std.unicode.Utf8View.init(text)).iterator();
+    while (points.nextCodepoint()) |cp| {
+        var bytes: [4]u8 = undefined;
+        std.mem.writeInt(u32, &bytes, cp, .little);
+        try out.appendSlice(gpa, &bytes);
+    }
+    return out.toOwnedSlice(gpa);
+}
+
+test "a custom encoding parses to the same tree, and predicates read it as they read UTF-8" {
+    const g = try need("json");
+    const long: [20_000]u8 = @splat('a');
+    const text = "{\"\u{e9}\u{1f600}\": [\"h\u{e9}llo\", 12],\n \"k\": \"k\", \"" ++ long ++ "z\": \"" ++ long ++ "z\"}";
+    const wide = try toUtf32(text);
+    defer gpa.free(wide);
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var plain = try parse(&parser, g, text);
+    defer plain.deinit();
+    const shape = try sexp(plain.rootNode());
+    defer gpa.free(shape);
+    // Whole, between characters, and wherever a piece is full.
+    for ([_]usize{ wide.len, 8, 7 }) |most| {
+        const pieces: Unbroken = .{ .reader = .{ .read = Unbroken.read, .encoding = utf32 }, .text = wide, .most = most, .cuts = true };
+        var tree = try parser.parse(io, .{ .reader = &pieces.reader }, null, .{});
+        defer tree.deinit();
+        const got = try sexp(tree.rootNode());
+        defer gpa.free(got);
+        try std.testing.expectEqualStrings(shape, got);
+        try expect.equal(@as(u32, @intCast(wide.len)), tree.rootNode().endByte());
+        // `"k"`, on the second line after a space.
+        const at = 4 * @as(u32, @intCast(try std.unicode.utf8CountCodepoints(text[0..std.mem.find(u8, text, "\"k\"").?])));
+        const node = tree.rootNode().descendantForByteRange(at, at + 12).?;
+        try std.testing.expectEqualStrings("string", node.kind());
+        try expect.equal(ts.Point{ .row = 1, .column = 4 }, node.startPoint());
+    }
+    for ([_]struct { usize, []const u8 }{
+        .{ 1, "((string_content) @s (#eq? @s \"h\u{e9}llo\"))" },
+        .{ 0, "((string_content) @s (#eq? @s \"h\u{e9}llo!\"))" },
+        .{ 0, "((string_content) @s (#eq? @s \"h\u{e9}ll\"))" },
+        .{ 2, "((string_content) @s (#any-of? @s \"x\" \"k\"))" },
+        .{ 1, "((string_content) @s (#match? @s \"^.\u{1f600}$\"))" },
+        // Past the predicate scratch, and a pair's two texts.
+        .{ 2, "((string) @s (#match? @s \"az.$\"))" },
+        .{ 2, "((pair key: (string) @k value: (string) @v) (#eq? @k @v))" },
+    }) |case| {
+        try expect.equal(case[0], try countMatches(g, text, .utf8, case[1]));
+        try expect.equal(case[0], try countMatches(g, wide, utf32, case[1]));
+    }
+}
+
+test "a character whose second byte is a backslash escapes nothing in its own encoding" {
+    const g = try need("json");
+    // Shift JIS, as much of it as the text has.
+    const shift_jis: ts.Encoding = .of(1, struct {
+        fn decode(bytes: []const u8) ?ts.Character {
+            if (bytes[0] < 0x80) return .{ .code_point = bytes[0], .len = 1 };
+            return if (std.mem.startsWith(u8, bytes, "\x95\\")) .{ .code_point = 0x8868, .len = 2 } else null;
+        }
+    }.decode);
+    const query = "((string_content) @s (#eq? @s \"\u{8868}\") (#match? @s \"^\u{8868}$\"))";
+    try expect.equal(1, try countMatches(g, "[\"\x95\\\", \"\x95\"]", shift_jis, query));
+    // Bytes that are no character are U+FFFD, one each.
+    try expect.equal(1, try countMatches(g, "[\"\x95\\\", \"\x96a\"]", shift_jis, "((string_content) @s (#match? @s \"^\u{fffd}a$\"))"));
+}
+
+test "layers: a custom encoding's names, offsets and lines" {
+    const json = try need("json");
+    const names: Names = .{};
+    for ([_]struct { []const u8, []const u8, []const u8 }{
+        .{ "((pair key: (string (string_content) @injection.language) value: (number) @injection.content))", "{\"json\": 12}", "12" },
+        .{ "((number) @injection.content (#set! injection.language \"json\") (#offset! @injection.content 0 1 0 -1))", "[1234]", "23" },
+        // From the line after the array's first to a column of it, found by its line's end.
+        .{ "((array) @injection.content (#set! injection.language \"json\") (#set! injection.include-children) (#offset! @injection.content 1 0 -2 1))", "[\n1,\n2\n]", "1," },
+    }) |case| {
+        const query, const text, const want = case;
+        const host = jsonInjecting(json, query);
+        const wide = try toUtf32(text);
+        defer gpa.free(wide);
+        const pieces: Unbroken = .{ .reader = .{ .read = Unbroken.read, .encoding = utf32 }, .text = wide, .most = 8, .cuts = true };
+        var layers: ts.Layers = try .init(gpa, &host, &names.resolver, .{});
+        defer layers.deinit();
+        _ = try layers.update(io, .{ .reader = &pieces.reader }, .everything, .{});
+        try expect.equal(2, layers.all().len);
+        const r = layers.all()[1].ranges[0];
+        const wide_want = try toUtf32(want);
+        defer gpa.free(wide_want);
+        try expect.equalSlices(u8, wide_want, wide[r.start_byte..r.end_byte]);
+    }
+}
+
 test "a UTF-16 text's included range may start at any byte" {
     const g = try need("json");
     var parser: ts.Parser = .init();
