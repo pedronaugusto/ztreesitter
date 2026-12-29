@@ -681,7 +681,7 @@ test "a parse and a tree are written as DOT graphs to the end of the caller's fi
 
 test "a file that is not open gives no graphs" {
     // A Windows handle that is none is the process's own.
-    if (!ts.writes_dot_graphs or builtin.os.tag == .windows) return error.SkipZigTest;
+    if (!ts.writes_dot_graphs or builtin.target.os.tag == .windows) return error.SkipZigTest;
     const g = try need("json");
     const closed: std.Io.File = .{ .handle = -1, .flags = .{ .nonblocking = false } };
     var parser: ts.Parser = .init();
@@ -694,7 +694,7 @@ test "a file that is not open gives no graphs" {
 
 test "a file open for reading alone is refused for graphs, and the parser goes on without" {
     // Windows' streams take it, and lose what is written.
-    if (!ts.writes_dot_graphs or builtin.os.tag == .windows) return error.SkipZigTest;
+    if (!ts.writes_dot_graphs or builtin.target.os.tag == .windows) return error.SkipZigTest;
     const g = try need("json");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
