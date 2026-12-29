@@ -25,8 +25,10 @@ pub const Position = struct {
     point: Point = .{},
 
     /// Move the position with an edit of the text, as `Tree.edit` moves a
-    /// tree: past what was replaced it goes with the text it is in, and inside
-    /// it to the end of what replaced it. Before it, and at its start, it stays.
+    /// tree: past what was replaced, or at its end, it goes with the text after
+    /// it, and inside it to the end of what replaced it. Before it, and at its
+    /// start, it stays. An insertion replaces nothing, so a position where one
+    /// is made is at the end of what it replaced: it goes past the insertion.
     pub fn edit(p: *Position, e: *const InputEdit) void {
         // Point and InputEdit have the runtime's layouts, asserted below.
         c.ts_point_edit(seam.as(*c.Point, &p.point), &p.byte, seam.as(*const c.InputEdit, e));
@@ -87,7 +89,8 @@ pub const Range = extern struct {
     /// ranges a tree was parsed over: each end past what was replaced goes with
     /// its text, and one inside it to where the edit starts. A range that ends
     /// where the replaced text did takes in what replaced it, and one that ends
-    /// at the largest `u32` still does.
+    /// at the largest `u32` still does. So an insertion where a range starts is
+    /// before it, and one where it ends is in it.
     pub fn edit(r: *Range, e: *const InputEdit) void {
         // Range and InputEdit have the runtime's layouts, asserted here and below.
         c.ts_range_edit(seam.as(*c.Range, r), seam.as(*const c.InputEdit, e));
@@ -442,6 +445,25 @@ test "a position and a range move with an edit" {
         const want: Range = .{ .start_byte = case[2].byte, .start_point = case[2].point, .end_byte = case[3].byte, .end_point = case[3].point };
         try std.testing.expectEqual(want, r);
     }
+    // Two characters inserted before the `b`: a position there is past them, a
+    // range that starts there is after them, and one that ends there has them.
+    const insertion: InputEdit = .{
+        .start_byte = 1,
+        .old_end_byte = 1,
+        .new_end_byte = 3,
+        .start_point = .{ .column = 1 },
+        .old_end_point = .{ .column = 1 },
+        .new_end_point = .{ .column = 3 },
+    };
+    var there = start;
+    there.edit(&insertion);
+    try std.testing.expectEqual(new_end, there);
+    var after: Range = .{ .start_byte = 1, .start_point = .{ .column = 1 }, .end_byte = 2, .end_point = .{ .column = 2 } };
+    after.edit(&insertion);
+    try std.testing.expectEqual(Range{ .start_byte = 3, .start_point = .{ .column = 3 }, .end_byte = 4, .end_point = .{ .column = 4 } }, after);
+    var before: Range = .{ .end_byte = 1, .end_point = .{ .column = 1 } };
+    before.edit(&insertion);
+    try std.testing.expectEqual(Range{ .end_byte = 3, .end_point = .{ .column = 3 } }, before);
     var everything: Range = .everything;
     everything.edit(&e);
     try std.testing.expectEqual(Range.everything, everything);
