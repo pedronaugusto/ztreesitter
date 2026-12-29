@@ -585,6 +585,63 @@ test "a match removed from a capture iteration gives no more captures, and the o
     try std.testing.expect(try captures.next() == null);
 }
 
+/// The lines of a parser's log.
+const Log = struct {
+    logger: ts.Logger = .{ .log = add },
+    /// An error has no way out of the runtime: kept for the test to see.
+    failed: ?anyerror = null,
+    lines: [2]std.ArrayList(u8) = @splat(.empty),
+
+    fn add(logger: *ts.Logger, kind: ts.Logger.Kind, message: []const u8) void {
+        const self: *Log = @fieldParentPtr("logger", logger);
+        const lines = &self.lines[@backingInt(kind)];
+        lines.print(gpa, "{s}\n", .{message}) catch |err| {
+            self.failed = err;
+        };
+    }
+
+    fn deinit(self: *Log) void {
+        for (&self.lines) |*lines| lines.deinit(gpa);
+    }
+};
+
+test "a parser tells its logger what it does, and no logger it no longer has" {
+    const g = try need("json");
+    var log: Log = .{};
+    defer log.deinit();
+    const parse_lines = &log.lines[@backingInt(ts.Logger.Kind.parse)];
+    const lex_lines = &log.lines[@backingInt(ts.Logger.Kind.lex)];
+    {
+        var parser: ts.Parser = .init();
+        defer parser.deinit();
+        parser.setLogger(&log.logger);
+        var tree = try parse(&parser, g, "[7]");
+        defer tree.deinit();
+        try std.testing.expect(log.failed == null);
+        try std.testing.expect(std.mem.startsWith(u8, parse_lines.items, "new_parse\n"));
+        try std.testing.expect(std.mem.endsWith(u8, parse_lines.items, "\ndone\n"));
+        try std.testing.expect(std.mem.find(u8, parse_lines.items, "\nlexed_lookahead sym:number, size:1\n") != null);
+        try std.testing.expect(std.mem.find(u8, lex_lines.items, "consume character:'7'\n") != null);
+
+        // Another in its place, then none.
+        var second: Log = .{};
+        defer second.deinit();
+        const before = parse_lines.items.len;
+        parser.setLogger(&second.logger);
+        var again = try parse(&parser, g, "[7]");
+        defer again.deinit();
+        try std.testing.expectEqualStrings(parse_lines.items, second.lines[@backingInt(ts.Logger.Kind.parse)].items);
+        parser.setLogger(null);
+        var quiet = try parse(&parser, g, "[8]");
+        defer quiet.deinit();
+        try expect.equal(before, parse_lines.items.len);
+        try expect.equal(before, second.lines[@backingInt(ts.Logger.Kind.parse)].items.len);
+        // The parser goes with the first set again, and says nothing of it.
+        parser.setLogger(&log.logger);
+    }
+    try std.testing.expect(std.mem.endsWith(u8, parse_lines.items, "\ndone\n"));
+}
+
 test "match? knows Unicode where the options give it, in either dialect" {
     const g = try need("json");
     const text = "[\"École\", \"école\", \"Ecole\"]";

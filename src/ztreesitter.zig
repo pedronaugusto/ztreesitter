@@ -40,6 +40,7 @@ pub const Dialect = language.Dialect;
 pub const QueryText = language.QueryText;
 pub const Parser = parser.Parser;
 pub const ParseOptions = parser.ParseOptions;
+pub const Logger = parser.Logger;
 pub const Tree = tree.Tree;
 pub const ChangedRanges = tree.ChangedRanges;
 pub const Node = node.Node;

@@ -14,6 +14,37 @@ pub const ParseOptions = struct {
     deadline: ?std.Io.Clock.Timestamp = null,
 };
 
+/// What a parser tells of its work while it parses: each token it reads, each
+/// step it takes. For who writes a grammar, or asks why a text parses as it
+/// does. A caller embeds it beside what it needs, and finds that with
+/// `@fieldParentPtr`.
+pub const Logger = struct {
+    /// Called from the runtime's C in the middle of a parse, so it can neither
+    /// fail nor use the parser. `message` is one line without its end, read
+    /// before the function returns.
+    log: *const fn (logger: *Logger, kind: Kind, message: []const u8) void,
+
+    pub const Kind = enum {
+        /// The parser: a token shifted, a rule reduced, an error recovered from.
+        parse,
+        /// The lexer: a character consumed or skipped.
+        lex,
+    };
+
+    /// TREE_SITTER_SERIALIZATION_BUFFER_SIZE: the buffer the runtime writes a
+    /// message in, which a symbol's name long enough fills without its NUL.
+    const buffer_size = 1024;
+
+    fn receive(payload: ?*anyopaque, kind: c.LogType, buffer: [*:0]const u8) callconv(.c) void {
+        const logger: *Logger = @ptrCast(@alignCast(payload.?)); // the runtime hands back the payload it was given: the Logger `setLogger` installed
+        const held = seam.slice(u8, buffer, buffer_size);
+        logger.log(logger, switch (kind) {
+            .Parse => .parse,
+            .Lex => .lex,
+        }, held[0 .. std.mem.findScalar(u8, held, 0) orelse held.len]);
+    }
+};
+
 /// A parser. One thread at a time; reusable across texts and languages.
 pub const Parser = struct {
     raw: *c.Parser,
@@ -23,6 +54,7 @@ pub const Parser = struct {
     }
 
     pub fn deinit(p: *Parser) void {
+        p.setLogger(null);
         c.ts_parser_delete(p.raw);
         p.* = undefined;
     }
@@ -38,6 +70,16 @@ pub const Parser = struct {
 
     pub fn language(p: *const Parser) ?language_mod.Language {
         return if (c.ts_parser_language(p.raw)) |l| .{ .ptr = l } else null;
+    }
+
+    /// Tell `logger` what every parse from now on does, or with null no one. The
+    /// parser borrows it until another takes its place or the parser is
+    /// released. Parsing is much slower while it has one.
+    pub fn setLogger(p: *Parser, logger: ?*Logger) void {
+        c.ts_parser_set_logger(p.raw, .{
+            .payload = logger,
+            .log = if (logger != null) Logger.receive else null,
+        });
     }
 
     pub const RangesError = error{OverlappingRanges};
