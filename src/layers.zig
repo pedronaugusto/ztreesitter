@@ -54,6 +54,12 @@ pub const Layer = struct {
     ranges: []const Range,
     /// 0 for the root.
     depth: u8,
+
+    /// A tree parsed alone, over its whole text, as the one layer of it: for
+    /// what reads a document's layers. Borrows `tree`.
+    pub fn alone(grammar: *const Grammar, tree: Tree) Layer {
+        return .{ .id = 0, .parent = null, .grammar = grammar, .tree = tree, .ranges = &.{}, .depth = 0 };
+    }
 };
 
 /// How deep injections may nest.

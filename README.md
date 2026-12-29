@@ -3,8 +3,8 @@
 [tree-sitter](https://tree-sitter.github.io/) for Zig 0.17: the runtime,
 vendored and built with `zig build`, a Zig API over it, query predicates in
 both the dialect tree-sitter's own bindings use and Neovim's, tags, a
-document's injected layers, and a catalogue of the 320 grammars
-nvim-treesitter pins, each compiled only when a program names it.
+document's injected layers and the highlights over them, and a catalogue of the
+320 grammars nvim-treesitter pins, each compiled only when a program names it.
 
 ## Usage
 
@@ -60,6 +60,51 @@ fn highlight(gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer) !void {
         const name = query.captureName(event.capture().index);
         try out.print("{s:<24} {s}\n", .{ name, event.node().text(source) });
     }
+}
+```
+<!-- END GENERATED -->
+
+`HighlightCursor` merges the highlights of every pattern, and of every language in a
+document, into events:
+
+<!-- BEGIN GENERATED zig build docs -- highlights -->
+```zig
+/// The highlights a program has compiled, found by grammar: here one's.
+const Theme = struct {
+    resolver: ts.HighlightResolver = .{ .highlights = find },
+    zig: ts.Highlights,
+
+    fn find(resolver: *const ts.HighlightResolver, grammar: *const ts.Grammar) ?*const ts.Highlights {
+        const theme: *const Theme = @fieldParentPtr("resolver", resolver);
+        return if (grammar == &grammars.zig) &theme.zig else null;
+    }
+};
+
+/// A Zig source with each highlight in brackets: `[keyword const] n = [number 1];`.
+fn mark(gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer) !void {
+    const zig = &grammars.zig;
+    const source = "const n = 1; // one\n";
+    // The highlights this program has a look for. A capture takes the closest.
+    const names = [_][]const u8{ "comment", "keyword", "number" };
+    var theme: Theme = .{ .zig = try .init(gpa, zig.language(), zig.queries.highlights.?, &names, .{}) };
+    defer theme.zig.deinit();
+
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    try parser.setLanguage(zig.language());
+    var tree = try parser.parseSlice(source, null);
+    defer tree.deinit();
+
+    var cursor: ts.HighlightCursor = try .init(gpa);
+    defer cursor.deinit();
+    // A document with injected languages passes `all()` of its `ts.Layers`.
+    const layers = [_]ts.Layer{.alone(zig, tree)};
+    var events = try cursor.events(io, &layers, .{ .slice = source }, &theme.resolver, .{});
+    while (try events.next()) |event| switch (event) {
+        .start => |name| try out.print("[{s} ", .{names[name]}),
+        .end => try out.writeByte(']'),
+        .source => |s| try out.writeAll(source[s.start..s.end]),
+    };
 }
 ```
 <!-- END GENERATED -->
@@ -150,6 +195,8 @@ describe definitions only.
 | `QueryCursor` | one thread; `matches` and `captures`, filtered by predicates |
 | `Tags` | definitions and references from a tags query, with docs (`select-adjacent!`, `strip!`) and a locals query for `(#is-not? local)` |
 | `Layers` | a document's trees: the root and one per injection; `update`, `edit`, `snapshot` |
+| `Highlights` | a highlights query and a locals query, compiled once, with the caller's names for them; shared across threads |
+| `HighlightCursor` | one thread; `events` gives where the highlights of a document's layers start and end |
 | `Language` | ABI version, symbols, fields; `load` for a shared-library grammar |
 | `c` | every function and type of `api.h` this build compiles |
 
@@ -181,21 +228,30 @@ layers they touched. One parser per
 language serves every layer of it, nesting stops at `max_depth` (8), and a
 `snapshot` copies the trees for another thread.
 
+`HighlightCursor.events` reads the layers `Layers.all` or a snapshot holds, or one
+tree (`Layer.alone`), and parses nothing. Its events cover the text once: `source`,
+`start` with a name's place in the caller's list, and `end` for the highlight
+opened last. A deeper layer's highlights are above those of the one around it;
+within a layer the later pattern of a node wins, and in Neovim's dialect `(#set!
+priority N)` goes before both. `HighlightOptions` limits the events to a part of
+the text, and a `deadline` stops them to go on at the next call. With a locals query a
+reference looks like its definition.
+
 ## Design
 
 Predicates mean what their dialect says or are refused. Evaluating them
 allocates nothing, and is bounded: regular expressions run in linear time,
 and a Lua pattern stops with `error.TooManySteps` past a step budget. The C
 declarations are checked against `api.h` by reflection.
-[docs/design.md](docs/design.md) has the reasons, and how tags and layers
-work.
+[docs/design.md](docs/design.md) has the reasons, and how tags, layers and
+highlights work.
 
 ## Scope
 
 - No WebAssembly grammars: they need wasmtime.
 - No parser generation at build time; generated parsers are committed by the
   catalogue tool.
-- No highlighting or themes.
+- No themes and no rendering: highlights are positions and the caller's own names.
 - `lua-match?` and `contains?` read a node's text from a reader input
   through a 16 KB buffer, so on a longer node they see its first 16 KB.
   `eq?` and `any-of?` compare whole texts, and `match?` searches them,

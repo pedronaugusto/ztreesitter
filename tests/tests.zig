@@ -2164,3 +2164,391 @@ test "tags: ztreesitter's own Swift and C# queries tag definitions, calls, membe
     }
     if (!any) return error.SkipZigTest;
 }
+
+/// Highlights found by grammar, and a text written out with its events in it:
+/// `«name ` where a highlight starts and `»` where the last one ends.
+const Marker = struct {
+    resolver: ts.HighlightResolver = .{ .highlights = find },
+    themes: []const Theme,
+    names: []const []const u8,
+
+    const Theme = struct { grammar: *const ts.Grammar, highlights: *const ts.Highlights };
+
+    fn find(r: *const ts.HighlightResolver, g: *const ts.Grammar) ?*const ts.Highlights {
+        const self: *const Marker = @fieldParentPtr("resolver", r);
+        for (self.themes) |theme| if (theme.grammar == g) return theme.highlights;
+        return null;
+    }
+
+    /// The text from `options.start`, marked. The events must cover it once, in
+    /// order, and close all they open. A pause goes on, `pauses` counting it.
+    fn write(self: *const Marker, cursor: *ts.HighlightCursor, layers: []const ts.Layer, input: ts.Input, text: []const u8, options: ts.HighlightOptions, pauses: *usize) ![]u8 {
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(gpa);
+        var events = try cursor.events(io, layers, input, &self.resolver, options);
+        var at: u32 = @min(options.start, options.end, text.len);
+        var open: usize = 0;
+        while (true) {
+            const event = (events.next() catch |err| switch (err) {
+                error.Paused => {
+                    pauses.* += 1;
+                    continue;
+                },
+                error.Canceled, error.OutOfMemory => |e| return e,
+            }) orelse break;
+            switch (event) {
+                .source => |s| {
+                    try expect.equal(at, s.start);
+                    try std.testing.expect(s.end > s.start);
+                    try out.appendSlice(gpa, text[s.start..s.end]);
+                    at = s.end;
+                },
+                .start => |name| {
+                    open += 1;
+                    try out.print(gpa, "«{s} ", .{self.names[name]});
+                },
+                .end => {
+                    try std.testing.expect(open > 0);
+                    open -= 1;
+                    try out.appendSlice(gpa, "»");
+                },
+            }
+        }
+        try expect.equal(0, open);
+        try expect.equal(@min(options.end, text.len), at);
+        try std.testing.expect(try events.next() == null);
+        return out.toOwnedSlice(gpa);
+    }
+
+    fn expectMarked(self: *const Marker, want: []const u8, layers: []const ts.Layer, text: []const u8, options: ts.HighlightOptions) !void {
+        var cursor: ts.HighlightCursor = try .init(gpa);
+        defer cursor.deinit();
+        var pauses: usize = 0;
+        const got = try self.write(&cursor, layers, .{ .slice = text }, text, options, &pauses);
+        defer gpa.free(got);
+        try std.testing.expectEqualStrings(want, got);
+        try expect.equal(0, pauses);
+    }
+};
+
+/// `text`, one tree of `name`'s grammar, marked by `query`.
+fn expectHighlights(name: []const u8, query: ts.QueryText, locals: ?ts.QueryText, names: []const []const u8, text: []const u8, options: ts.HighlightOptions, want: []const u8) !void {
+    const g = try need(name);
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, text);
+    defer tree.deinit();
+    var highlights: ts.Highlights = try .init(gpa, g.language(), query, names, .{ .locals = locals });
+    defer highlights.deinit();
+    const marker: Marker = .{ .themes = &.{.{ .grammar = g, .highlights = &highlights }}, .names = names };
+    const layers = [_]ts.Layer{.alone(g, tree)};
+    try marker.expectMarked(want, &layers, text, options);
+}
+
+test "highlights: the last pattern of a node with a known name, inside those around it" {
+    const query: ts.QueryText = .{ .dialect = .tree_sitter, .text =
+        \\(string) @string
+        \\(pair key: (string) @property @spell)
+        \\(number) @number
+        \\(array) @list
+        \\(true) @constant.builtin
+    };
+    const text = "{\"a\": [1, true]} ";
+    try expectHighlights("json", query, null, &.{ "string", "property", "number", "constant" }, text, .{}, "{«property \"a\"»: [«number 1», «constant true»]} ");
+    try expectHighlights("json", query, null, &.{ "string", "list", "number" }, text, .{}, "{«string \"a\"»: «list [«number 1», true]»} ");
+    try expectHighlights("json", query, null, &.{}, text, .{}, text);
+    try expectHighlights("json", query, null, &.{"string"}, "", .{}, "");
+}
+
+test "highlights: nodes that start together nest by their ends, whatever the patterns' order" {
+    const query: ts.QueryText = .{ .dialect = .tree_sitter, .text =
+        \\(identifier) @name
+        \\(binary_expression) @sum
+    };
+    try expectHighlights("c", query, null, &.{ "name", "sum" }, "int x = a + b + c;", .{}, "int «name x» = «sum «sum «name a» + «name b»» + «name c»»;");
+}
+
+test "highlights: a priority goes before the pattern's place and before nesting, in Neovim's dialect alone" {
+    const text =
+        \\((array) @list (#set! priority 110))
+        \\((number) @first (#set! priority 101))
+        \\(number) @second
+    ;
+    const names = [_][]const u8{ "list", "first", "second" };
+    try expectHighlights("json", .{ .dialect = .neovim, .text = text }, null, &names, "[1]", .{}, "«list [»«first «list 1»»«list ]»");
+    try expectHighlights("json", .{ .dialect = .tree_sitter, .text = text }, null, &names, "[1]", .{}, "«list [«second 1»]»");
+}
+
+test "highlights: a reference looks like its definition, and (#is-not? local) leaves local names" {
+    const query: ts.QueryText = .{ .dialect = .tree_sitter, .text =
+        \\((identifier) @variable (#is-not? local))
+        \\(formal_parameters (identifier) @variable.parameter)
+    };
+    const locals: ts.QueryText = .{ .dialect = .tree_sitter, .text =
+        \\(function_declaration) @local.scope
+        \\(formal_parameters (identifier) @local.definition)
+        \\(identifier) @local.reference
+    };
+    const names = [_][]const u8{ "variable", "variable.parameter" };
+    const text = "function f(a) { b; a; } a;";
+    try expectHighlights("javascript", query, locals, &names, text, .{}, "function «variable f»(«variable.parameter a») { «variable b»; «variable.parameter a»; } «variable a»;");
+    // A part of the text looks as it does in the whole, its definition before it.
+    try expectHighlights("javascript", query, locals, &names, text, .{ .start = 14, .end = 23 }, "{ «variable b»; «variable.parameter a»; }");
+    // The name nearest to a parameter's, where there is none for it, and none at all.
+    try expectHighlights("javascript", query, locals, names[0..1], "function g(a) { a; }", .{}, "function «variable g»(«variable a») { «variable a»; }");
+    try expectHighlights("javascript", .{ .dialect = .tree_sitter, .text = "((identifier) @variable (#is-not? local))" }, locals, &names, text, .{}, "function «variable f»(a) { «variable b»; a; } «variable a»;");
+}
+
+test "highlights: a part of the text cuts what is open at its ends" {
+    const query: ts.QueryText = .{ .dialect = .tree_sitter, .text = "(array) @list (string) @string (number) @number" };
+    const names = [_][]const u8{ "list", "string", "number" };
+    const text = "[[\"abc\", 1], 2]";
+    const cases = [_]struct { u32, u32, []const u8 }{
+        .{ 0, 99, "«list [«list [«string \"abc\"», «number 1»]», «number 2»]»" },
+        .{ 4, 6, "«list «list «string bc»»»" },
+        .{ 7, 10, "«list «list , «number 1»»»" },
+        .{ 11, 12, "«list ,»" },
+        .{ 9, 9, "" },
+        .{ 15, 99, "" },
+        .{ 12, 4, "" },
+    };
+    for (cases) |case| {
+        const start, const end, const want = case;
+        try expectHighlights("json", query, null, &names, text, .{ .start = start, .end = end }, want);
+    }
+}
+
+test "highlights: a layer's show inside its own ranges, above those of the layer around it" {
+    const outer = try need("json");
+    const inner = outer.*;
+    const text = "[1, \"mid\", 2]";
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var whole = try parse(&parser, outer, text);
+    defer whole.deinit();
+    // `[1,` and ` 2]`: an array over the gap between them.
+    const ranges = [_]ts.Range{
+        .{ .start_byte = 0, .end_byte = 3, .end_point = .{ .column = 3 } },
+        .{ .start_byte = 10, .start_point = .{ .column = 10 }, .end_byte = 13, .end_point = .{ .column = 13 } },
+    };
+    try parser.setIncludedRanges(&ranges);
+    var parts = try parser.parseSlice(text, null);
+    defer parts.deinit();
+    try std.testing.expect(!parts.rootNode().hasError());
+
+    const names = [_][]const u8{ "string", "list", "all" };
+    var strings: ts.Highlights = try .init(gpa, outer.language(), .{ .dialect = .tree_sitter, .text = "(string) @string (array) @all" }, &names, .{});
+    defer strings.deinit();
+    var lists: ts.Highlights = try .init(gpa, outer.language(), .{ .dialect = .tree_sitter, .text = "(array) @list" }, &names, .{});
+    defer lists.deinit();
+    const marker: Marker = .{ .themes = &.{
+        .{ .grammar = outer, .highlights = &strings },
+        .{ .grammar = &inner, .highlights = &lists },
+    }, .names = &names };
+    const layers = [_]ts.Layer{
+        .alone(outer, whole),
+        .{ .id = 1, .parent = 0, .grammar = &inner, .tree = parts, .ranges = &ranges, .depth = 1 },
+    };
+    try marker.expectMarked("«all «list [1,» «string \"mid\"»,«list  2]»»", &layers, text, .{});
+    try marker.expectMarked("«all «string id\"»,«list  »»", &layers, text, .{ .start = 6, .end = 11 });
+    // Another name for each capture, and the layer without highlights left out.
+    strings.setNames(&.{ "none", "string" });
+    const renamed: Marker = .{ .themes = &.{.{ .grammar = outer, .highlights = &strings }}, .names = &.{ "none", "text" } };
+    try renamed.expectMarked("[1, «text \"mid\"», 2]", &layers, text, .{});
+}
+
+test "highlights: an HTML document's script and style, each in its own language" {
+    const html = try need("html");
+    const js = try need("javascript");
+    const css = try need("css");
+    const text = "<p>a</p><script>let x = 1;</script><style>p { color: red; }</style>";
+    const names: Names = .{};
+    var layers: ts.Layers = try .init(gpa, html, &names.resolver, .{});
+    defer layers.deinit();
+    _ = try layers.update(io, .{ .slice = text }, .everything, .{});
+    const known = [_][]const u8{ "tag", "raw", "keyword", "number", "property" };
+    var of_html: ts.Highlights = try .init(gpa, html.language(), .{ .dialect = .tree_sitter, .text = "(tag_name) @tag (raw_text) @raw" }, &known, .{});
+    defer of_html.deinit();
+    var of_js: ts.Highlights = try .init(gpa, js.language(), .{ .dialect = .tree_sitter, .text = "\"let\" @keyword (number) @number" }, &known, .{});
+    defer of_js.deinit();
+    var of_css: ts.Highlights = try .init(gpa, css.language(), .{ .dialect = .tree_sitter, .text = "(property_name) @property (tag_name) @tag" }, &known, .{});
+    defer of_css.deinit();
+    const marker: Marker = .{ .themes = &.{
+        .{ .grammar = html, .highlights = &of_html },
+        .{ .grammar = js, .highlights = &of_js },
+        .{ .grammar = css, .highlights = &of_css },
+    }, .names = &known };
+    const want = "<«tag p»>a</«tag p»>" ++
+        "<«tag script»>«raw «keyword let» x = «number 1»;»</«tag script»>" ++
+        "<«tag style»>«raw «tag p» { «property color»: red; }»</«tag style»>";
+    try marker.expectMarked(want, layers.all(), text, .{});
+    // The same from a snapshot, on another cursor.
+    var snapshot = try layers.snapshot(gpa);
+    defer snapshot.deinit();
+    try marker.expectMarked(want, snapshot.layers, text, .{});
+}
+
+test "highlights: paused at every deadline they go on to the same events, from a reader too" {
+    const g = try need("json");
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(gpa);
+    try text.append(gpa, '[');
+    for (0..3000) |i| try text.print(gpa, "{{\"k{d}\": [{d}, \"v\"]}}, ", .{ i, i });
+    try text.appendSlice(gpa, "null]\n");
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, text.items);
+    defer tree.deinit();
+    const names = [_][]const u8{ "string", "property", "number", "list" };
+    var highlights: ts.Highlights = try .init(gpa, g.language(), .{ .dialect = .tree_sitter, .text = "(string) @string (pair key: (string) @property) (number) @number (array) @list" }, &names, .{});
+    defer highlights.deinit();
+    const marker: Marker = .{ .themes = &.{.{ .grammar = g, .highlights = &highlights }}, .names = &names };
+    const layers = [_]ts.Layer{.alone(g, tree)};
+    var cursor: ts.HighlightCursor = try .init(gpa);
+    defer cursor.deinit();
+    var pauses: usize = 0;
+    const whole = try marker.write(&cursor, &layers, .{ .slice = text.items }, text.items, .{}, &pauses);
+    defer gpa.free(whole);
+    try expect.equal(0, pauses);
+
+    const Pieces = struct {
+        reader: ts.Input.Reader = .{ .read = read },
+        text: []const u8,
+
+        fn read(r: *const ts.Input.Reader, byte: u32, _: ts.Point) []const u8 {
+            const self: *const @This() = @fieldParentPtr("reader", r);
+            return self.text[@min(byte, self.text.len)..@min(self.text.len, byte +| 7)];
+        }
+    };
+    const pieces: Pieces = .{ .text = text.items };
+    const sliced = try marker.write(&cursor, &layers, .{ .reader = &pieces.reader }, text.items, .{ .deadline = std.Io.Clock.Timestamp.now(io, .awake) }, &pauses);
+    defer gpa.free(sliced);
+    try std.testing.expect(pauses > 2);
+    try std.testing.expectEqualStrings(whole, sliced);
+}
+
+test "highlights: layers one after another take turns at one cursor each, however many" {
+    const g = try need("json");
+    const n = 500;
+    // `[1][1]...`, a layer for each pair of brackets.
+    const text: [n][3]u8 = @splat("[1]".*);
+    const source = std.mem.asBytes(&text);
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    try parser.setLanguage(g.language());
+    var trees: std.ArrayList(ts.Tree) = .empty;
+    defer {
+        for (trees.items) |*tree| tree.deinit();
+        trees.deinit(gpa);
+    }
+    var layers: [n]ts.Layer = undefined;
+    var ranges: [n][1]ts.Range = undefined;
+    for (&layers, &ranges, 0..) |*layer, *range, i| {
+        const start: u32 = @intCast(3 * i);
+        range.* = .{.{ .start_byte = start, .start_point = .{ .column = start }, .end_byte = start + 3, .end_point = .{ .column = start + 3 } }};
+        try parser.setIncludedRanges(range);
+        try trees.ensureUnusedCapacity(gpa, 1);
+        const tree = try parser.parseSlice(source, null);
+        trees.appendAssumeCapacity(tree);
+        layer.* = .{ .id = @intCast(i), .parent = null, .grammar = g, .tree = tree, .ranges = range, .depth = 0 };
+    }
+    const names = [_][]const u8{ "number", "list" };
+    var highlights: ts.Highlights = try .init(gpa, g.language(), .{ .dialect = .tree_sitter, .text = "(number) @number (array) @list" }, &names, .{});
+    defer highlights.deinit();
+    const marker: Marker = .{ .themes = &.{.{ .grammar = g, .highlights = &highlights }}, .names = &names };
+    var cursor: ts.HighlightCursor = try .init(gpa);
+    defer cursor.deinit();
+    var pauses: usize = 0;
+    const got = try marker.write(&cursor, &layers, .{ .slice = source }, source, .{}, &pauses);
+    defer gpa.free(got);
+    const one = "«list [«number 1»]»";
+    try expect.equal(n * one.len, got.len);
+    for (0..n) |i| try std.testing.expectEqualStrings(one, got[i * one.len ..][0..one.len]);
+    // A layer begins where the one before it ends: two are under way at most.
+    try std.testing.expect(cursor.runs.items.len <= 2);
+}
+
+fn highlightOnce(allocator: std.mem.Allocator, g: *const ts.Grammar, layers: []const ts.Layer, text: []const u8) !void {
+    var highlights: ts.Highlights = try .init(allocator, g.language(), .{ .dialect = .tree_sitter, .text = "(string) @string (number) @number (array) @list" }, &.{ "string", "number", "list" }, .{
+        .locals = .{ .dialect = .tree_sitter, .text = "(array) @local.scope (pair key: (string) @local.definition) (string) @local.reference" },
+    });
+    defer highlights.deinit();
+    const marker: Marker = .{ .themes = &.{.{ .grammar = g, .highlights = &highlights }}, .names = &.{} };
+    var cursor: ts.HighlightCursor = try .init(allocator);
+    defer cursor.deinit();
+    var events = try cursor.events(io, layers, .{ .slice = text }, &marker.resolver, .{});
+    while (events.next() catch |err| {
+        // It stays where it failed.
+        try std.testing.expectError(err, events.next());
+        return err;
+    }) |_| {}
+}
+
+test "highlights: running out of memory frees everything, and ends the events" {
+    const g = try need("json");
+    const text = "[{\"a\": [1, \"a\"]}, \"a\"]";
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, text);
+    defer tree.deinit();
+    const layers = [_]ts.Layer{.alone(g, tree)};
+    try std.testing.checkAllAllocationFailures(gpa, highlightOnce, .{ g, @as([]const ts.Layer, &layers), @as([]const u8, text) });
+}
+
+/// Whatever is highlighted, the events cover the text once and nest, and the
+/// events of a part are the whole's for that part.
+fn highlightsNest(g: *const ts.Grammar, case: *shakedown.Case) !void {
+    const s = case.source;
+    const alphabet = "[]{}\",:1 \nat";
+    const text = try case.gpa.alloc(u8, shakedown.gen.intRange(s, usize, 0, 80));
+    for (text) |*b| b.* = alphabet[shakedown.gen.intRange(s, usize, 0, alphabet.len - 1)];
+    const from = shakedown.gen.intRange(s, u32, 0, @intCast(text.len));
+    const to = shakedown.gen.intRange(s, u32, from, @intCast(text.len));
+    case.note("{d}..{d} of \"{s}\"", .{ from, to, text });
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, text);
+    defer tree.deinit();
+    const names = [_][]const u8{ "a", "b", "c", "d", "e" };
+    var highlights: ts.Highlights = try .init(gpa, g.language(), .{ .dialect = .neovim, .text =
+        \\(string) @a
+        \\((array) @b (#set! priority 101))
+        \\(_ (number) @c) @d
+        \\(ERROR) @e
+        \\((object) @e (#set! priority 99))
+    }, &names, .{});
+    defer highlights.deinit();
+    const marker: Marker = .{ .themes = &.{.{ .grammar = g, .highlights = &highlights }}, .names = &names };
+    const layers = [_]ts.Layer{.alone(g, tree)};
+    var cursor: ts.HighlightCursor = try .init(gpa);
+    defer cursor.deinit();
+
+    // The highlights open at each byte, from the whole and from the part.
+    var open: [2][80]u64 = @splat(@splat(0));
+    for (&open, [_]ts.HighlightOptions{ .{}, .{ .start = from, .end = to } }) |*at, options| {
+        var events = try cursor.events(io, &layers, .{ .slice = text }, &marker.resolver, options);
+        // The names open, the last in the lowest digit.
+        var stack: std.ArrayList(u32) = .empty;
+        defer stack.deinit(gpa);
+        var place = options.start;
+        while (try events.next()) |event| switch (event) {
+            .start => |name| try stack.append(gpa, name),
+            .end => _ = stack.pop() orelse return error.TestUnexpectedResult,
+            .source => |piece| {
+                try expect.equal(place, piece.start);
+                var all: u64 = 0;
+                for (stack.items) |name| all = all *% 31 +% (name + 1);
+                @memset(at[piece.start..piece.end], all);
+                place = piece.end;
+            },
+        };
+        try expect.equal(0, stack.items.len);
+        try expect.equal(@min(options.end, text.len), place);
+    }
+    try expect.equalSlices(u64, open[0][from..to], open[1][from..to]);
+}
+
+test "fuzz: highlight events nest, and a part's are the whole's" {
+    const g = try need("json");
+    try shakedown.check(gpa, g, highlightsNest, .{ .cases = 400, .seed = 0x41e });
+}

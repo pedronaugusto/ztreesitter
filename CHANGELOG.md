@@ -6,9 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- Fields that hold a type's own state, for no one to write, changed. `Tags.locals` is retyped: its value has `reference` and `value` beside `query`, `scope`, `definition` and `inherits`. `QueryCursor.borrows` is new, with a default.
+
 ### Added
 
 - `TreeCursor.children`, `TreeCursor.namedChildren`, `TreeCursor.childrenByFieldId` and `TreeCursor.childrenByFieldName`: a node's children as an iterator (`Children`), in one walk over them.
+- `Highlights`, `HighlightCursor` and what they take and give (`HighlightEvent`, `HighlightEvents`, `HighlightOptions`, `HighlightsOptions`, `HighlightResolver`): where a document's highlights start and end, over any number of layers in one pass, pulled by the caller and resumed after a deadline. `docs/design.md` says where they differ from the `tree-sitter-highlight` crate's.
+- `Layer.alone`: one tree as the only layer of its text.
+- `QueryCursor.initBeside`: a cursor that shares another's memory for predicates.
 - `Node.id`: a number that tells a node from every other of its tree.
 
 ## [0.2.2] - 2026-12-27

@@ -262,6 +262,8 @@ pub const Cursor = struct {
     progress: Progress = .{},
     /// The runtime keeps a pointer to this for the length of an iteration.
     options: c.QueryCursorOptions = .{ .payload = null, .progress_callback = null },
+    /// `scratch` is another cursor's.
+    borrows: bool = false,
 
     pub fn init(gpa: std.mem.Allocator) error{OutOfMemory}!Cursor {
         const scratch = try gpa.create(predicates_mod.Scratch);
@@ -271,9 +273,16 @@ pub const Cursor = struct {
         return .{ .raw = c.ts_query_cursor_new() orelse unreachable, .gpa = gpa, .scratch = scratch };
     }
 
+    /// A cursor that evaluates predicates in `owner`'s memory: for iterations
+    /// under way at once on one thread, which each need a cursor and take
+    /// turns at the 72 KB. `owner` outlives it.
+    pub fn initBeside(owner: *const Cursor) Cursor {
+        return .{ .raw = c.ts_query_cursor_new() orelse unreachable, .gpa = owner.gpa, .scratch = owner.scratch, .borrows = true };
+    }
+
     pub fn deinit(cur: *Cursor) void {
         c.ts_query_cursor_delete(cur.raw);
-        cur.gpa.destroy(cur.scratch);
+        if (!cur.borrows) cur.gpa.destroy(cur.scratch);
         cur.* = undefined;
     }
 

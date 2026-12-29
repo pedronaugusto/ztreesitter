@@ -1,6 +1,6 @@
 //! tree-sitter for Zig: the vendored runtime, a Zig API over it, query
-//! predicates in tree-sitter's and Neovim's dialects, tags, and a
-//! document's injected layers.
+//! predicates in tree-sitter's and Neovim's dialects, tags, a document's
+//! injected layers, and the highlights over them.
 //!
 //! Grammars are not part of this module. An application compiles the ones it
 //! wants with `addGrammars` in its `build.zig` and passes the resulting
@@ -20,6 +20,7 @@ const cursor = @import("cursor.zig");
 const query = @import("query.zig");
 const tags = @import("tags.zig");
 const layers = @import("layers.zig");
+const highlights = @import("highlights.zig");
 
 pub const Point = types.Point;
 pub const Position = types.Position;
@@ -61,6 +62,13 @@ pub const LayersOptions = layers.Options;
 pub const LayersUpdateOptions = layers.UpdateOptions;
 pub const LayersSnapshot = layers.Snapshot;
 pub const InjectionResolver = layers.Resolver;
+pub const Highlights = highlights.Highlights;
+pub const HighlightsOptions = highlights.InitOptions;
+pub const HighlightResolver = highlights.Resolver;
+pub const HighlightCursor = highlights.Cursor;
+pub const HighlightEvent = highlights.Event;
+pub const HighlightEvents = highlights.Events;
+pub const HighlightOptions = highlights.Options;
 
 /// This package's version, from `build.zig.zon`.
 pub const version = options.ztreesitter_version;
@@ -77,6 +85,8 @@ test {
     _ = @import("lua_pattern.zig");
     _ = @import("predicates.zig");
     _ = @import("tags.zig");
+    _ = @import("locals.zig");
+    _ = @import("highlights.zig");
     _ = @import("types.zig");
     std.testing.refAllDecls(@This());
 }
