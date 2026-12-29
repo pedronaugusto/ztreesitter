@@ -53,7 +53,7 @@ pub const Tree = struct {
     /// All that `Parser.printDotGraphs` says of its file holds for this one.
     pub const printDotGraph = if (os.has_descriptors) printDotGraphImpl else @compileError("Tree.printDotGraph: this target has no file descriptors to give the runtime");
 
-    fn printDotGraphImpl(t: Tree, file: std.Io.File) error{NoDescriptor}!void {
+    fn printDotGraphImpl(t: Tree, file: std.Io.File) os.Descriptor.Error!void {
         const own: os.Descriptor = try .of(file);
         defer own.close();
         // The runtime takes one more for itself and does not look whether it got it.

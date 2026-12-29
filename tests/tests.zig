@@ -692,6 +692,23 @@ test "a file that is not open gives no graphs" {
     try expect.failure(error.NoDescriptor, tree.printDotGraph(closed));
 }
 
+test "a file open for reading alone is refused for graphs, and the parser goes on without" {
+    // Windows' streams take it, and lose what is written.
+    if (!ts.writes_dot_graphs or builtin.os.tag == .windows) return error.SkipZigTest;
+    const g = try need("json");
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "graphs.dot", .data = "first\n" });
+    const file = try tmp.dir.openFile(io, "graphs.dot", .{});
+    defer file.close(io);
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    try expect.failure(error.NotOpenForWriting, parser.printDotGraphs(file));
+    var tree = try parse(&parser, g, "[7]");
+    defer tree.deinit();
+    try expect.failure(error.NotOpenForWriting, tree.printDotGraph(file));
+}
+
 test "match? knows Unicode where the options give it, in either dialect" {
     const g = try need("json");
     const text = "[\"École\", \"école\", \"Ecole\"]";

@@ -97,8 +97,20 @@ extern "c" fn _close(descriptor: c_int) c_int;
 pub const Descriptor = struct {
     raw: c_int,
 
-    /// Another descriptor of what `file` is open on.
-    pub fn of(file: std.Io.File) error{NoDescriptor}!Descriptor {
+    pub const Error = error{ NoDescriptor, NotOpenForWriting };
+
+    /// Another descriptor of what `file` is open on, which can be written to:
+    /// C's streams refuse to write to one that is read only, and the runtime
+    /// writes to the stream without a look at whether it got one. Windows'
+    /// make a stream of any, and writing to it fails.
+    pub fn of(file: std.Io.File) Error!Descriptor {
+        if (!is_windows) {
+            const flags = std.c.fcntl(file.handle, std.c.F.GETFL);
+            if (flags < 0) return error.NoDescriptor;
+            // As numbers: one of the four values of these two bits has no name.
+            const mode = @as(c_uint, @bitCast(flags)) & 3;
+            if (mode == @backingInt(std.posix.ACCMODE.RDONLY)) return error.NotOpenForWriting;
+        }
         const raw = _ts_dup(file.handle);
         return if (raw < 0) error.NoDescriptor else .{ .raw = raw };
     }

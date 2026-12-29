@@ -91,12 +91,14 @@ pub const Parser = struct {
     /// the caller's, to close whenever; on POSIX systems it is in append mode
     /// from then on, wherever else it is open under the same descriptor. What
     /// cannot be written is lost without a word: the runtime does not look.
+    /// A file open for reading alone is refused, but for Windows, where
+    /// nothing is written to it.
     ///
     /// WebAssembly has no descriptors to share, and naming it there is a compile
     /// error (`writes_dot_graphs`).
     pub const printDotGraphs = if (os.has_descriptors) printDotGraphsImpl else @compileError("Parser.printDotGraphs: this target has no file descriptors to give the runtime");
 
-    fn printDotGraphsImpl(p: *Parser, file: std.Io.File) error{NoDescriptor}!void {
+    fn printDotGraphsImpl(p: *Parser, file: std.Io.File) os.Descriptor.Error!void {
         const own: os.Descriptor = try .of(file);
         // The runtime's to close from here on, and it closes the last one it had.
         c.ts_parser_print_dot_graphs(p.raw, own.raw);
