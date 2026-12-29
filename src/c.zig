@@ -321,7 +321,7 @@ pub extern fn ts_lookahead_iterator_reset(self: *LookaheadIterator, language: *c
 pub extern fn ts_lookahead_iterator_language(self: *const LookaheadIterator) *const Language;
 pub extern fn ts_lookahead_iterator_next(self: *LookaheadIterator) bool;
 pub extern fn ts_lookahead_iterator_current_symbol(self: *const LookaheadIterator) Symbol;
-pub extern fn ts_lookahead_iterator_current_symbol_name(self: *const LookaheadIterator) [*:0]const u8;
+pub extern fn ts_lookahead_iterator_current_symbol_name(self: *const LookaheadIterator) ?[*:0]const u8;
 
 // WebAssembly: only the two entry points this build compiles without it.
 

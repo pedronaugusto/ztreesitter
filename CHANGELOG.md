@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Breaking
 
 - Fields that hold a type's own state, for no one to write, changed. `Tags.locals` is retyped: its value has `reference` and `value` beside `query`, `scope`, `definition` and `inherits`. `QueryCursor.borrows` is new, with a default.
+- `c.ts_lookahead_iterator_current_symbol_name` returns null where the runtime does, before the first symbol and past the last: its result is optional.
 
 ### Added
 
@@ -19,6 +20,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Captures.remove`, on what `QueryCursor.captures` returns: the captures a match has still to give are not given.
 - `Position.edit` and `Range.edit`: move a position or a range a program keeps with an edit of the text.
 - `Node.id`: a number that tells a node from every other of its tree.
+- `Language.lookaheads` and `LookaheadIterator`: the symbols that can come next in a parse state.
 
 ## [0.2.2] - 2026-12-27
 

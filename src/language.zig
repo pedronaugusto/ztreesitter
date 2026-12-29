@@ -126,6 +126,50 @@ pub const Language = struct {
     pub fn nextState(language: Language, state: u16, symbol: u16) u16 {
         return c.ts_language_next_state(language.ptr, state, symbol);
     }
+
+    /// The symbols that can come next in parse state `state`, or null when the
+    /// grammar has no such state. After a node, that is the state
+    /// `Node.nextParseState` gives; where an error node is, the state its first
+    /// leaf was parsed in (`Node.parseState`). Release with `deinit`.
+    pub fn lookaheads(language: Language, state: u16) ?LookaheadIterator {
+        return .{ .raw = c.ts_lookahead_iterator_new(language.ptr, state) orelse return null };
+    }
+};
+
+/// The symbols that can come next in a parse state, tokens and the rules they
+/// begin alike, each once: what an editor completes with, or says it expected.
+/// One thread at a time; a loaded language must outlast it.
+pub const LookaheadIterator = struct {
+    raw: *c.LookaheadIterator,
+
+    pub fn deinit(it: *LookaheadIterator) void {
+        c.ts_lookahead_iterator_delete(it.raw);
+        it.* = undefined;
+    }
+
+    /// The next symbol, which `Language.symbolName` names, or null past the
+    /// last.
+    pub fn next(it: *LookaheadIterator) ?u16 {
+        if (!c.ts_lookahead_iterator_next(it.raw)) return null;
+        return c.ts_lookahead_iterator_current_symbol(it.raw);
+    }
+
+    /// Start over in another state. False, with nothing changed, when the
+    /// grammar has no such state.
+    pub fn reset(it: *LookaheadIterator, state: u16) bool {
+        return c.ts_lookahead_iterator_reset_state(it.raw, state);
+    }
+
+    /// Start over in a state of `to`. False, with nothing changed, when it has
+    /// no such state.
+    pub fn resetLanguage(it: *LookaheadIterator, to: Language, state: u16) bool {
+        return c.ts_lookahead_iterator_reset(it.raw, to.ptr, state);
+    }
+
+    /// The language whose symbols it gives.
+    pub fn language(it: *const LookaheadIterator) Language {
+        return .{ .ptr = c.ts_lookahead_iterator_language(it.raw) };
+    }
 };
 
 /// Which predicate dialect a query is written in. The same predicate names

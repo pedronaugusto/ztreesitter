@@ -197,7 +197,7 @@ describe definitions only.
 | `Layers` | a document's trees: the root and one per injection; `update`, `edit`, `snapshot` |
 | `Highlights` | a highlights query and a locals query, compiled once, with the caller's names for them; shared across threads |
 | `HighlightCursor` | one thread; `events` gives where the highlights of a document's layers start and end |
-| `Language` | ABI version, symbols, fields; `load` for a shared-library grammar |
+| `Language` | ABI version, symbols, fields; `lookaheads`, the symbols that can come next in a parse state; `load` for a shared-library grammar |
 | `c` | every function and type of `api.h` this build compiles |
 
 The text is always the caller's. `Input` is a slice or a reader that returns

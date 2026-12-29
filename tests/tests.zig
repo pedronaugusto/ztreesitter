@@ -103,6 +103,46 @@ test "a name finds its symbol or field whole: no part of one, none with a NUL an
     try std.testing.expectError(error.NodeType, ts.Query.init(gpa, lang, "(ERR) @e", .{ .dialect = .tree_sitter }));
 }
 
+/// How often `it` gives the symbol called `name`, going over all it has left.
+fn countLookaheads(it: *ts.LookaheadIterator, name: []const u8) !usize {
+    var n: usize = 0;
+    while (it.next()) |symbol| {
+        n += @intFromBool(std.mem.eql(u8, name, it.language().symbolName(symbol) orelse return error.TestUnexpectedResult));
+    }
+    // Past the last it stays there.
+    try std.testing.expect(it.next() == null);
+    return n;
+}
+
+test "lookaheads: what can follow an opening bracket, and an opening brace" {
+    const g = try need("json");
+    const lang = g.language();
+    var parser: ts.Parser = .init();
+    defer parser.deinit();
+    var tree = try parse(&parser, g, "[{}]");
+    defer tree.deinit();
+    const array = tree.rootNode().child(0).?;
+    const in_array = array.child(0).?.nextParseState();
+    const in_object = array.child(1).?.child(0).?.nextParseState();
+    var it = lang.lookaheads(in_array).?;
+    defer it.deinit();
+    for ([_]struct { []const u8, usize }{ .{ "number", 1 }, .{ "]", 1 }, .{ "{", 1 }, .{ "}", 0 }, .{ ":", 0 } }) |case| {
+        try std.testing.expect(it.reset(in_array));
+        try expect.equal(case[1], try countLookaheads(&it, case[0]));
+    }
+    for ([_]struct { []const u8, usize }{ .{ "}", 1 }, .{ "number", 0 }, .{ "]", 0 } }) |case| {
+        try std.testing.expect(it.resetLanguage(lang, in_object));
+        try expect.equal(case[1], try countLookaheads(&it, case[0]));
+    }
+    // A state past the last: none, and what the iterator has stays.
+    const past: u16 = @intCast(lang.stateCount());
+    try std.testing.expect(lang.lookaheads(past) == null);
+    try std.testing.expect(it.reset(in_object));
+    try std.testing.expect(!it.reset(past));
+    try std.testing.expect(!it.resetLanguage(lang, past));
+    try expect.equal(1, try countLookaheads(&it, "}"));
+}
+
 test "an error node without children has an error" {
     const g = try need("json");
     var parser: ts.Parser = .init();

@@ -33,6 +33,7 @@ pub const setAllocator = memory.setAllocator;
 pub const resetAllocator = memory.resetAllocator;
 
 pub const Language = language.Language;
+pub const LookaheadIterator = language.LookaheadIterator;
 pub const Grammar = language.Grammar;
 pub const Dialect = language.Dialect;
 pub const QueryText = language.QueryText;
